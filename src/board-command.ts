@@ -3,7 +3,8 @@ import type { Board, Library, ResetScope } from './rules.ts';
 
 export type BoardCommand =
   | { kind: 'start' | 'finish' | 'shuffle' }
-  | { kind: 'complete' | 'recordDraw' | 'discard'; index: number }
+  | { kind: 'complete' | 'undoCompletion' | 'recordDraw' | 'discard'; index: number }
+  | { kind: 'lock'; index: number; locked: boolean }
   | { kind: 'reset'; scope: ResetScope; day: string }
   | { kind: 'place'; library: Library; from: number; to: number }
   | { kind: 'fill'; daily: number }
@@ -18,6 +19,8 @@ export function applyCommand(board: Board, command: BoardCommand) {
     case 'finish': return game.finish(board);
     case 'shuffle': return game.shuffle(board);
     case 'complete': return game.complete(board,command.index);
+    case 'undoCompletion': return game.undoCompletion(board,command.index);
+    case 'lock': return game.setLocked(board,command.index,command.locked);
     case 'recordDraw': return game.recordDraw(board,command.index);
     case 'discard': return game.deletePlacedTask(board,command.index);
     case 'reset': {

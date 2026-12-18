@@ -33,6 +33,7 @@ The one-layer step grid keeps those decisions inside the task. Someone glancing 
 | --- | --- |
 | Everyday and one-off libraries | Keep “Read a lesson” available for repeated use. Place two copies and mark just tomorrow’s assignment Must-do. A one-off such as “Send the outline” moves onto the board and can return to the library with its steps and note if plans change. |
 | Must-do and weighted draws | Give an urgent task first chance without giving up the right to pick something else. With one Standard square and one Low square, the default odds are two in three and one in three. The animation reveals the choice, and Guide shows the odds for the actual board. |
+| Draw times | Keep “Call the office” on the board and limit draws to office hours. This saves you from redrawing a task you cannot do right now. You can still pick it manually. |
 | Points and shuffle | Spend earned points to rearrange the board. Completed marks move too, so a line that looked distant can come within reach. Shuffling costs one point per square completed this round. Row grouping keeps, for example, study tasks in their study row. |
 | Empty squares and manual endings | An empty square earns no part of a line. A player who places two tasks and finishes both can still close a successful round. If a line appears while a Must-do remains, ending the round brings up a reminder. Unfinished work stays in place for next time, and the player chooses what to put in the gaps. |
 | Separate boards, day boundaries and saves | Keep a study routine apart from household work. Someone who often studies after midnight can choose when their board day begins. A local SQLite export carries an open round to another browser. Clearing the grid, resetting today and resetting all progress are separate choices. |
@@ -77,6 +78,7 @@ A useful question after a trial is “What did you actually do after opening the
 | --- | --- |
 | 日常库和临时库 | “读一节课”可以反复上板。今天读两节，可以只把明天要交作业的那一节设成「必做」。像“交提纲”这样的临时任务只移动一份，改期时连同步骤和备注一起退回库里。 |
 | 必做优先、其余按权重抽选 | 想让急事先被推荐，又想保留临时改选的自由，就把急事设为「必做」。没有必做格时，若盘上只有一个标准格和一个低优先级格，默认机会分别是三分之二和三分之一。动画揭晓结果，「使用指南」里能看当前棋盘的实际概率。 |
+| 可抽选时段 | 把“打电话给办公室”留在棋盘上，只在办公时间参与抽选。晚上就不用因为抽到暂时做不了的事而反复重抽，临时想做仍然可以手选。 |
 | 点数和打乱 | 做任务得到的点数可以换一次新布局，完成标记也跟着移动，有时就离一条线近了。本轮已完成几格，打乱就花几点。若想让学习任务始终好找，可以按行分组，只在行内打乱。 |
 | 空格和手动收工 | 一行里的空白格不能帮你凑 Bingo；但全盘只放两项，两项都做完也能成功。连线时若还有必做任务，点结束会再提醒一次。没做完的留在原处，下一轮空出来的位置由你决定要不要补、补什么。 |
 | 独立棋盘、分日和存档 | 学习和家务可以分开摆，也分开看记录。经常过了午夜才学习，可以自己定几点算新一天。换浏览器时，用本地 SQLite 存档带走正在做的一轮。想重新摆盘、只重置今天或清除所有进度，也各有对应的选项。 |

@@ -39,6 +39,22 @@ If a candidate fails an upgrade test, keep the old executable and the pre-upgrad
 
 ## Changes and next steps
 
+**December 17, 2026.** Tap a completed square during the open round to undo it. The Windows app updates the board, completion records and events in one SQLite transaction. Shuffles record the new position of each check mark for later corrections.
+
+**December 17, 2026.** Boards now have named draw periods based on local time. The Python and TypeScript rules filter tasks by time before applying priority and weights. Earlier saves have no restrictions.
+
+**December 16, 2026.** Tap 🔓 in the top right of a task to keep that copy on the board across rounds. Tap 🔒 to unlock it. Completing a locked task earns points and counts toward Bingo as usual. When you end the round, the task returns with its steps reset. If you shuffle, the lock moves with the task.
+
+**December 13, 2026.** The board shows the first unfinished step in grid order, skipping blank squares. In a note, press Tab or use the indent button. Select text and choose **B** or a color to highlight it.
+
+Fixed an issue where the local server could stop as Edge relaunched during startup.
+
+**December 3, 2026.** Edit an everyday task on the board or in its library to update its name, category, planned time, due date, note and step layout across its unfinished squares. Each square keeps its own priority and step progress. Completed records keep their original details.
+
+**November 27, 2026.** Each board can display a main goal and one optional line of near-term priorities per task category. In Set up, the Edit board reminders button sits below the task controls. Earlier reminders without a category remain available under Uncategorized.
+
+Set up pairs related actions in two columns. Start round and Return to round keep a full row.
+
 **November 26, 2026.** Random fill can add tasks from both libraries to empty squares. The setup dialog previews how many everyday and one-off tasks fit.
 
 **November 25, 2026.** Notes support web links. Tasks can be copied to their own library or moved between libraries to change type. Empty library slots display **+**. The in-app Update page dates the latest update.
@@ -89,6 +105,22 @@ Get-FileHash -Algorithm SHA256 -LiteralPath 'windows/out/ADHD Todo.exe'
 若升级验证失败，保留旧 exe 和升级前的备份，用单独的 `--data-dir` 重现。回到旧版本前，先在独立目录导入由旧版本制作的备份，确认轮次完整再继续。
 
 ## 本版更新与后续
+
+**2026 年 12 月 17 日。** 在本轮结束前，点击已完成格可撤销完成。Windows 版在同一个 SQLite 事务中更新棋盘、完成记录和事件。打乱时记录各个勾号的新位置，方便撤销后修正连线统计。
+
+**2026 年 12 月 17 日。** 棋盘可自定义本地抽选时段。Python 与 TypeScript 都先按时段筛选，再按优先级和权重抽选。旧存档中的任务默认全天可抽。
+
+**2026 年 12 月 16 日。** 点任务格右上角的 🔓 锁定这一份任务，点 🔒 解锁。锁定任务完成后照常显示勾号、计分并参与 Bingo。手动结束本轮后，它会回到棋盘，步骤从头开始。打乱棋盘时，锁跟着任务一起移动。
+
+**2026 年 12 月 13 日。** 棋盘格按步骤编号显示第一条未完成的内容，自动跳过空格。编辑备注时，按 Tab 或点缩进按钮即可缩进。选中文字后，点 **B** 加粗，或点色块改变文字颜色。
+
+修复了 Edge 在启动时重启进程可能导致本地服务提前退出的问题。
+
+**2026 年 12 月 3 日。** 在棋盘或日常库编辑任务时，名称、分类、预计时长、截止日期、备注和步骤布局会同步到库和所有关联的未完成格。每格的优先级和步骤完成进度独立，完成记录保留当时的信息。
+
+**2026 年 11 月 27 日。** 每块棋盘可以显示一个主要目标，每个任务分类可选填一行近期要做的事。摆盘页「摆放任务」下方设有「编辑棋盘提醒」按钮。旧版已填写的近期事项保留在「未分类」下。
+
+摆盘页将相关操作两两并排显示，「开始本轮」或「返回本轮」单独占一行。
 
 **2026 年 11 月 26 日。** 摆盘页可从两库随机填充主板空格，确认前可预览实际能加入的日常和临时任务数量。
 

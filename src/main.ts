@@ -8,6 +8,7 @@ import { applyCommand, type BoardCommand } from './board-command.ts';
 import { desktop, pickDesktop } from './desktop.ts';
 import type { Loaded } from './storage.ts';
 import { editSteps } from './steps.ts';
+import { bindPeriodSettings, drawPeriodOptions, periodSettings } from './draw-periods.ts';
 import { bindNoteFields, noteDetails, noteFields, notePreview } from './task-notes.ts';
 import { boardPurpose, guide, updates } from './guide.ts';
 import { bindMetricHints, helpHint, repositionMetricHint } from './metric-hints.ts';
@@ -142,11 +143,16 @@ function grid(b: Board) {
     const task = game.isTask(c);
     const priority = task ? `<small class="priority-${c.priority}">${esc(tr(game.priorityNames[c.priority]))}</small>` : '';
     const metadata = task ? [c.minutes ? tr('{0} min',c.minutes) : '', dueLabel(c.due)].filter(Boolean).join(' · ') : '';
-      const tags = task ? [esc(c.category),metadata && esc(metadata)].filter(Boolean).join(' · ') : '';
-    const name = task ? c.title : tr(c ? 'Completed' : 'Empty');
-    return rowLabel + `<button type="button" data-cell="${i}" aria-label="${esc(tr('Row {0}, column {1}, {2}',row+1,i%b.size+1,name))}" aria-pressed="${selected === i}"
-      draggable="${tab === 'Set up' && task}" class="cell ${task ? '' : c ? 'done' : 'empty'} ${winning.has(i) ? 'winning' : ''} ${selected === i ? 'selected' : ''}">
-      ${task ? `<span class="priority-${c.priority}">${esc(c.title)}</span>` : c ? '✓' : '·'}${priority}${tags ? `<small>${tags}</small>` : ''}</button>`;
+    const tags = task ? [esc(c.category),metadata && esc(metadata)].filter(Boolean).join(' · ') : '';
+    const nextStep = task ? c.steps?.slots.find(step => step && !step.done && step.title.trim()) : null;
+    const name = task ? c.title : tr(c ? 'Undo completion' : 'Empty');
+    const cell = `<button type="button" data-cell="${i}" aria-label="${esc(tr('Row {0}, column {1}, {2}',row+1,i%b.size+1,name))}" ${nextStep ? `aria-describedby="next-step-${i}"` : ''} aria-pressed="${selected === i}"
+      ${game.isDone(c) ? `title="${esc(name)}"` : ''} draggable="${tab === 'Set up' && task}" class="cell ${task ? '' : c ? 'done' : 'empty'} ${winning.has(i) ? 'winning' : ''} ${selected === i ? 'selected' : ''}">
+      ${task ? `<span class="priority-${c.priority}">${esc(c.title)}</span>` : c ? '✓' : '·'}${nextStep ? `<small class="next-step" id="next-step-${i}">↳ ${esc(nextStep.title)}</small>` : ''}${priority}${tags ? `<small>${tags}</small>` : ''}</button>`;
+    if (!task) return rowLabel + cell;
+    const hint = tr(c.locked ? 'Unlock to clear after completion' : 'Lock to keep after completion');
+    return rowLabel + `<div class="task-square">${cell}<button type="button" class="task-lock" data-lock="${i}"
+      title="${esc(hint)}" aria-label="${esc(hint)} · ${esc(name)}" aria-pressed="${!!c.locked}">${c.locked ? '🔒' : '🔓'}</button></div>`;
   }).join('')}</div></div>`;
 }
 function libraryPanel(b: Board, k: Library) {
@@ -166,7 +172,7 @@ const sampleActionTips = {
   'back': "Return to the board and continue the same round.",
   'setup': "Open Set up to place tasks from the libraries or return a square to its library.",
   'resize': "Change this library’s side length. Before shrinking, move tasks out of the slots you want to remove.",
-  'edit-library': "Edit the library original for future placements.",
+  'edit-library': "Edit this library task. Everyday task details also update on the board. Each square keeps its own priority.",
   'delete-library': "Review the task name before confirming removal from this library.",
   start: "Start playing with this layout. You can draw a task or choose a square yourself.",
   draw: "Draw one unfinished square using the board’s priorities. You can follow the suggestion or pick a different square.",
@@ -187,9 +193,10 @@ function controls(b: Board) {
     const chosen = source && source.kind !== 'board' ? b[source.kind].slots[source.index] : null;
     return `<aside class="panel"><h2>${tr("Set up your board")}</h2><p class="detail muted">${chosen ? esc(tr('Place “{0}” in an empty square.',chosen.title)) :
       esc(tr('Pick a library task, then click an empty square. Dragging works too.'))}</p>
-      <div class="stack">${sampleButton(b,'settings','Board settings')}${task ? sampleButton(b,'properties','Edit task') + sampleButton(b,'steps','Task steps') + btn('copy-task','Copy task') + sampleButton(b,'remove',t.library === 'temporary' ? 'Return to one-off library' : 'Remove from board') : ''}
+      <div class="stack setup-actions">${sampleButton(b,'settings','Board settings')}
       ${btn('random-fill','Random fill','',!b.cells.includes(null) || !(b.daily.slots.some(Boolean) || b.temporary.slots.some(Boolean)))}
-      ${sampleButton(b,r ? 'back' : 'start',r ? 'Return to round' : 'Start round','primary', !r && !b.cells.some(game.isTask))}</div></aside>${notePreview(b,task?t:chosen)}`;
+      ${task ? sampleButton(b,'properties','Edit task') + sampleButton(b,'steps','Task steps') + btn('copy-task','Copy task') + sampleButton(b,'remove',t.library === 'temporary' ? 'Return to one-off library' : 'Remove from board') : ''}
+      ${sampleButton(b,r ? 'back' : 'start',r ? 'Return to round' : 'Start round','primary', !r && !b.cells.some(game.isTask))}</div></aside>${btn('edit-reminders','Edit board reminders')}${notePreview(b,task?t:chosen)}`;
   }
   return `<aside class="panel"><h2>${esc(tr(task ? 'Selected task' : r ? 'Choose a task' : 'Your next round'))}</h2>
     <p class="detail ${task ? 'priority-' + t.priority : 'muted'}">${task ? esc(t.title) : esc(tr(r ? 'Click a square yourself or let the board pick one.' :
@@ -200,6 +207,21 @@ function controls(b: Board) {
       ${r ? sampleButton(b,'finish','End round','quiet') : ''}</div>
       </aside>${notePreview(b,task?t:null)}`;
 }
+function categoryPriorities(b: Board) {
+  const priorities = new Map(Object.entries(b.categoryPriorities ?? {}));
+  if (b.nearTermPriorities?.trim() && !priorities.has('')) priorities.set('',b.nearTermPriorities);
+  return priorities;
+}
+
+function boardReminders(b: Board) {
+  const goal = b.mainGoal?.trim();
+  const rows = [...categoryPriorities(b)].filter(([,value]) => value.trim()).map(([category,value]) =>
+    `<div><dt>${esc(category || tr('Uncategorized'))}</dt><dd>${esc(value)}</dd></div>`).join('');
+  if (!goal && !rows) return '';
+  return `<div class="board-reminders">${goal ? `<dl><div><dt>${tr('Current main goal')}</dt><dd>${esc(goal)}</dd></div></dl>` : ''}
+    ${rows ? `<h3>${tr('Near-term priorities')}</h3><dl>${rows}</dl>` : ''}</div>`;
+}
+
 function render() {
   const b = board(), r = game.active(b);
   const boardView = tab !== 'Guide' && tab !== 'Update';
@@ -223,9 +245,9 @@ function render() {
     <div class="board-tools"><span class="counter"><b>${esc(tr('{0} pts',b.balance))}</b> · <span>${esc(tr('{0} completed',game.shuffleCost(b)))}</span></span>
     <div class="actions">${r ? btn('shuffle',tr('Shuffle · {0} pts',game.shuffleCost(b)),'small', b.balance < game.shuffleCost(b)) : ''}
     ${tab === 'Board' ? sampleButton(b,'setup','Edit board','small') : ''}</div></div>
-    ${tab==='Board' && b.sample && b.sampleVersion===SAMPLE_VERSION ? `<p class="sample-example muted">${tr("The sample starts with three “Write my paper” squares from one Everyday library entry. On that starting grid, writing has a 37.5% chance on the first draw. When one comes up, spend a turn on the paper. The other copies can come up later. The odds change as you play. While any Must-do remains, only Must-do squares can be drawn.")}</p>` : ''}</section><div class="stack board-sidebar">${controls(b)}</div></div>
-    ${tab === 'Set up' ? `<div class="libraries">${libraryPanel(b,'daily')}${libraryPanel(b,'temporary')}</div>` : ''}`}
-    </main>`;
+    ${tab==='Board' && b.sample && b.sampleVersion===SAMPLE_VERSION ? `<p class="sample-example muted">${tr("The sample starts with three “Write my paper” squares from one Everyday library entry. On that starting grid, writing has a 37.5% chance on the first draw. When one comes up, spend a turn on the paper. The other copies can come up later. The odds change as you play. If any Must-do squares are eligible now, the draw picks only among them.")}</p>` : ''}</section><div class="stack board-sidebar">${controls(b)}</div></div>
+    ${tab === 'Board' ? boardReminders(b) : ''}
+    ${tab === 'Set up' ? `<div class="libraries">${libraryPanel(b,'daily')}${libraryPanel(b,'temporary')}</div>` : ''}`}</main>`;
   bindMetricHints(app);
   if(tab === 'Stats') {
     bindActivityChart(app,b,loaded.metrics(b.id,historyFilter));
@@ -240,6 +262,7 @@ function taskForm(k: Library, index: number, square = false) {
     ${current ? '' : `<p id="task-start-hint" class="full muted">${tr("A project name is enough. What would you like a chance to work on today?")}</p>`}
     <label class="full">${tr("Task name")}<input name="title" autofocus required maxlength="240" ${current ? '' : `aria-describedby="task-start-hint" placeholder="${esc(tr("e.g. Write my paper"))}"`} value="${esc(current?.title ?? '')}"></label>
     <fieldset class="full"><legend>${tr("Priority")}</legend><div class="priority-options">${(['Standard','Low','X'] as Priority[]).map(p => `<label><input type="radio" name="priority" value="${p}" ${p === (current?.priority ?? 'Standard') ? 'checked' : ''}><span>${esc(tr(game.priorityNames[p]))}</span></label>`).join('')}</div></fieldset>
+    ${drawPeriodOptions(b,current)}
     <label>${tr("Planned minutes")}<input name="minutes" type="number" min="0" max="100000" step="1" value="${current?.minutes || ''}"></label>
     <label>${tr("Due date")}<input name="due" type="date" value="${esc(current?.due ?? '')}"></label>
     <label>${tr("Category")}<select name="category"><option value=""></option>${categories.map((name,i) =>
@@ -252,12 +275,17 @@ function taskForm(k: Library, index: number, square = false) {
       const task: Task = { ...current, source: current?.source ?? game.newId(), library: k, title: String(data.get('title')).trim(),
         priority: data.get('priority') as Priority, category,
         minutes: Number(data.get('minutes') || 0), due: String(data.get('due')) };
+      const periods = data.getAll('drawPeriod').map(String);
+      if (periods.length) task.drawPeriods = periods; else delete task.drawPeriods;
       const ok = await commit(b => {
+        const original = square ? b.cells[index] : b[k].slots[index];
+        game.check(current ? game.isTask(original) && original.source === current.source && original.placement === current.placement : !original,'The task changed. Please reopen it.');
         game.check(task.title, 'Enter a task name.');
-        saveNote(b,task,data);
+        saveNote(b,task);
         if (categories.length || category) b.categories = [...new Set([...categories,category].filter(Boolean))];
         if (!current && !square) game.recordEvent(b,'created',{source:task.source,library:k,category:task.category,priority:task.priority});
         if (square) b.cells[index] = task; else b[k].slots[index] = task;
+        if (current) game.syncEverydayEdits(b,current,task);
         game.evaluate(b);
       });
       if (ok && !square) { source = { kind: k, index }; selected = null; }
@@ -275,6 +303,40 @@ function taskForm(k: Library, index: number, square = false) {
 function sizeField(value: number) {
   return `<label>${tr("Side length")}<input name="size" type="number" min="2" max="${game.MAX_SIZE}" value="${value}" required></label>`;
 }
+function editBoardReminders() {
+  const b = board();
+  const priorities = categoryPriorities(b);
+  const categories = game.boardCategories(b);
+  if (priorities.has('')) categories.unshift('');
+  showDialog('Edit board reminders', `<div class="stack">
+      <label>${tr('Current main goal')}<input name="mainGoal" value="${esc(b.mainGoal ?? '')}"></label>
+      ${categories.length ? `<label>${tr('Category')}<select name="reminderCategory">${categories.map(category =>
+        `<option value="${esc(category)}">${esc(category || tr('Uncategorized'))}</option>`).join('')}</select></label>
+        <label>${tr('Near-term priorities')}<input name="priorityText" value="${esc(priorities.get(categories[0]) ?? '')}"></label>`
+        : `<p class="muted">${tr('Add a category when editing a task to write near-term priorities for it here.')}</p>`}</div>`, 'Save reminders', async data => {
+    await commit(b => {
+      const goal = String(data.get('mainGoal') ?? '').trim();
+      if (goal) b.mainGoal = goal; else delete b.mainGoal;
+      if (data.has('reminderCategory')) priorities.set(String(data.get('reminderCategory')),String(data.get('priorityText')));
+      const filled = categories.map(name => [name,priorities.get(name)?.trim() ?? '']).filter(([,text]) => text);
+      if (filled.length) b.categoryPriorities = Object.fromEntries(filled); else delete b.categoryPriorities;
+      delete b.nearTermPriorities;
+    });
+    render();
+  });
+  const form = dialog.querySelector('form')!;
+  const categoryPicker = form.querySelector<HTMLSelectElement>('[name="reminderCategory"]');
+  if (categoryPicker) {
+    const input = form.querySelector<HTMLInputElement>('[name="priorityText"]')!;
+    let currentCategory = categoryPicker.value;
+    categoryPicker.onchange = () => {
+      priorities.set(currentCategory,input.value);
+      currentCategory = categoryPicker.value;
+      input.value = priorities.get(currentCategory) ?? '';
+    };
+  }
+}
+
 function settings() {
   const b = board(), r = game.active(b);
   const fieldHint=(name:string,label:string,tip:string)=>helpHint('setting-'+name,tr('About {0}',tr(label)),tip);
@@ -283,6 +345,7 @@ function settings() {
       <input id="setting-name" name="name" required maxlength="80" value="${esc(b.name)}"></div>
     <div class="setting-field"><div class="setting-caption"><label for="board-day-start">${tr("Day starts at")}</label>${fieldHint('day','Day starts at',"Choose the local time when a new board day begins. With 04:00, a round started at 03:59 belongs to the previous day. Saved rounds keep their original day.")}</div>
       <input id="board-day-start" name="dayStart" type="time" required step="60" value="${esc(b.dayStart)}"></div>
+    ${periodSettings(b)}
     <div class="setting-field"><div class="setting-caption"><label for="board-size">${tr("Side length")}</label>${fieldHint('size','Side length',"Side length sets both rows and columns: 3 means a 3 × 3 board. Change it between rounds, from 2 to 12. Move tasks out of squares that would be removed before shrinking.")}</div>
       <input id="board-size" name="size" type="number" required min="2" max="${game.MAX_SIZE}" value="${b.size}" ${r?'disabled':''}>
       ${r ? `<small class="muted">${tr("Board size can change between rounds.")}</small>` : ''}</div>
@@ -302,6 +365,7 @@ function settings() {
         const dayStart = data.get('dayStart');
         game.check(game.validDayStart(dayStart),'Choose a local time for the start of the day.');
         b.dayStart = dayStart;
+        game.setPeriods(b,readPeriods());
         const weights = {Standard:Number(data.get('Standard')), Low:Number(data.get('Low'))};
         game.check(game.validWeights(weights), 'Use whole numbers from 1 to 100.');
         b.weights = weights;
@@ -312,6 +376,7 @@ function settings() {
       }); resetSelection(); render();
     });
   const form = dialog.querySelector('form')!;
+  const readPeriods = bindPeriodSettings(form,b);
   bindMetricHints(dialog);
   const deleteButton=form.querySelector<HTMLButtonElement>('[data-action="delete-board"]')!;
   if(b.sample) {
@@ -365,6 +430,21 @@ function randomFillDialog(b: Board) {
 }
 async function chooseCell(i: number) {
   const c = board().cells[i];
+  if (game.isDone(c)) {
+    const entry = game.completionAt(board(),i);
+    if (!entry) return;
+    animation++;
+    app.querySelector('.preview')?.classList.remove('preview');
+    confirmAction('Undo completion?',tr('Restore “{0}” to this square and reverse its points and completion record?',c.repeat?.title ?? entry.title),'Undo completion',async () => {
+      if (await commit({kind:'undoCompletion',index:i})) {
+        resetSelection();
+        selected = i;
+        if (tab === 'Set up') source = {kind:'board',index:i};
+        render();
+      }
+    });
+    return;
+  }
   if (tab === 'Set up' && source?.kind !== 'board' && source) { await placeOrMove(source,i); return; }
   if (tab === 'Set up' && source?.kind === 'board' && !game.active(board()) && c === null) { await placeOrMove(source,i); return; }
   selected = game.isTask(c) ? i : null;
@@ -372,8 +452,9 @@ async function chooseCell(i: number) {
   animation++; render();
 }
 async function animateDraw() {
-  const b = board(), pool = game.candidates(b), token = ++animation;
-  const winner = desktop ? await pickDesktop(b.id,loaded.revision) : game.draw(b);
+  const b = board(), at = Date.now(), pool = game.candidates(b,at), token = ++animation;
+  const winner = desktop ? await pickDesktop(b.id,loaded.revision) : game.draw(b,Math.random,at);
+  if (!pool.includes(winner)) return message('The draw changed. Please draw again.');
   for (let n = 0; n < 10; n++) {
     if (animation !== token) return;
     app.querySelector('.preview')?.classList.remove('preview');
@@ -381,7 +462,13 @@ async function animateDraw() {
     app.querySelector(`[data-cell="${preview}"]`)?.classList.add('preview');
     await new Promise(resolve => setTimeout(resolve, 65));
   }
-  if (animation === token && await commit({kind:'recordDraw',index:winner})) {
+  if (animation !== token) return;
+  const currentPool = game.candidates(b);
+  if (pool.length !== currentPool.length || pool.some((index,i) => index !== currentPool[i])) {
+    app.querySelector('.preview')?.classList.remove('preview');
+    return message('The draw changed. Please draw again.');
+  }
+  if (await commit({kind:'recordDraw',index:winner})) {
     selected = winner; render(); message(tr('Drawn: {0}',(b.cells[winner] as Task).title));
   }
 }
@@ -411,11 +498,13 @@ async function action(key: string) {
       const original=at(b);
       if(!game.isTask(original)) break;
       const edit=()=>{
-        showDialog(original.note?'Edit note':'Add note',noteFields(original),'Save note',async data=>{
+        showDialog(original.note?'Edit note':'Add note',noteFields(original),'Save note',async ()=>{
           const ok=await commit(board=>{
             const current=at(board);
             game.check(game.isTask(current) && current.source===original.source && current.placement===original.placement,'The task changed. Please reopen it.');
-            saveNote(board,current,data);
+            const before = {...current};
+            saveNote(board,current);
+            game.syncEverydayEdits(board,before,current);
           });
           if(ok) render();
         });
@@ -430,16 +519,19 @@ async function action(key: string) {
       const taskAt = (b: Board) => target.kind === 'board' ? b.cells[target.index] : b[target.kind].slots[target.index];
       const parent = taskAt(b);
       if (!game.isTask(parent)) break;
-      editSteps(dialog,parent,target.kind === 'daily',() => game.active(board())?.day ?? game.roundDay(new Date(),board().dayStart),async steps => {
+      editSteps(dialog,parent,target.kind === 'daily',() => game.active(board())?.day ?? game.roundDay(new Date(),board().dayStart),async (steps,editedLayout) => {
         const ok = await commit(b => {
           const current = taskAt(b);
-          game.check(game.isTask(current) && current.source === parent.source,'The task changed. Please reopen it.');
+          game.check(game.isTask(current) && current.source === parent.source && current.placement === parent.placement,'The task changed. Please reopen it.');
+          const before = {...current};
           if (steps) current.steps = steps; else delete current.steps;
+          if (editedLayout) game.syncEverydayEdits(b,before,current);
         }); render(); return ok;
       }); break;
     }
     case 'setup': switchTab('Set up'); break;
     case 'back': switchTab('Board'); break;
+    case 'edit-reminders': editBoardReminders(); break;
     case 'settings': settings(); break;
     case 'random-fill': randomFillDialog(b); break;
     case 'new-board': {
@@ -468,7 +560,9 @@ async function action(key: string) {
     case 'properties': if (i !== null && game.isTask(task)) taskForm(task.library,i,true); break;
     case 'complete':
       if (i !== null && game.isTask(task)) confirmAction('Complete this task?',task.title,'Complete task',async () => {
-        await commit({kind:'complete',index:i}); resetSelection(); render();
+        if (await commit({kind:'complete',index:i})) {
+          resetSelection(); render(); message('Task completed. Tap ✓ to undo.');
+        }
       }); break;
     case 'shuffle':
       if (await commit({kind:'shuffle'})) { resetSelection(); render(); message('Board shuffled.'); } break;
@@ -553,6 +647,16 @@ app.addEventListener('click',e => {
   const target = (e.target as Element).closest<HTMLButtonElement>('button');
   if (!target) return;
   if (target.dataset.action) { void action(target.dataset.action).catch(report); return; }
+  if (target.dataset.lock !== undefined) {
+    const index = Number(target.dataset.lock);
+    const task = board().cells[index];
+    if (game.isTask(task)) void commit({kind:'lock',index,locked:!task.locked}).then(ok => {
+      if (!ok) return;
+      render();
+      app.querySelector<HTMLButtonElement>(`[data-lock="${index}"]`)?.focus({preventScroll:true});
+    }).catch(report);
+    return;
+  }
   if (target.dataset.cell !== undefined) { void chooseCell(Number(target.dataset.cell)).catch(report); return; }
   if (target.dataset.library) {
     const k = target.dataset.library as Library, i = Number(target.dataset.slot);

@@ -41,6 +41,112 @@ test('copy starts a new task identity and conversion preserves it without affect
   assert.equal(b.history.length,0);
   assert.equal(b.cells[0],original);
 });
+test('undo targets the clicked mark, reverses points and stats, and preserves a different Bingo', async () => {
+  const sql = await initSqlJs();
+  const b = withTasks([0,1,2,3,4,5,6]);
+  b.cells[1].minutes = 90;
+  b.cells[1].note = {text:'Read this'};
+  b.cells[1].drawPeriods = ['morning'];
+  b.cells[1].steps = {size:2,slots:[{title:'Start',done:true},null,null,null]};
+  for (const i of [0,1,2,3,4,5]) g.complete(b,i);
+  assert.equal(g.lines(b).length,2);
+  const restored = decode(sql,encode(sql,g.workspace(b))).boards[0];
+  const id = restored.history[1].placement;
+  g.undoCompletion(restored,1);
+  assert.equal(restored.balance,5);
+  assert.equal(restored.cells[1].note.text,'Read this');
+  assert.equal(restored.cells[1].steps.slots[0].done,true);
+  assert.deepEqual(restored.cells[1].drawPeriods,['morning']);
+  assert.equal(restored.cells[1].placement,id);
+  assert.equal(restored.history.length,5);
+  assert.equal(restored.events.some(e=>e.data.placement===id),false);
+  assert.equal(g.active(restored).success,true);
+  assert.deepEqual(g.lines(restored),[[3,4,5]]);
+  assert.equal(restored.events.at(-1).data.lines,'3,4,5');
+  assert.throws(()=>g.undoCompletion(restored,1));
+  g.undoCompletion(restored,4);
+  assert.equal(restored.cells[4].title,'Task 4');
+  assert.equal(g.active(restored).success,false);
+  g.complete(restored,1);
+  assert.equal(restored.history.filter(e=>e.placement===id).length,1);
+  assert.equal(g.active(restored).success,true);
+  g.finish(restored);
+  assert.throws(()=>g.undoCompletion(restored,1));
+});
+test('undo follows shuffled marks, reopens Must-do and refunds only the affected shuffle cost', () => {
+  const b = withTasks([0,1,2,3]);
+  b.cells[3].priority = 'X';
+  g.setLocked(b,3,true);
+  for (const i of [0,1,2,3]) g.complete(b,i);
+  g.shuffle(b,()=>0);
+  assert.equal(b.balance,0);
+  g.undoCompletion(b,2);
+  assert.equal(b.cells[2].locked,true);
+  assert.equal(b.cells[2].priority,'X');
+  assert.equal(b.balance,0);
+  assert.equal(g.active(b).success,false);
+  assert.equal(b.shuffleSpending[g.active(b).day],3);
+  assert.equal(b.events.at(-1).data.completed,3);
+  assert.equal(b.events.at(-1).data.lines,'');
+  assert.deepEqual(g.candidates(b),[2]);
+  g.undoCompletion(b,8);
+  assert.equal(b.cells[8].title,'Task 0');
+  g.resetBoard(b,'all');
+  assert.deepEqual(b.cells.filter(Boolean).map(t=>t.title),['Task 1','Task 2','Task 3','Task 0']);
+});
+test('locked completions survive SQLite, score once, and return as new placements after shuffling', async () => {
+  const sql = await initSqlJs();
+  const b = g.createBoard('Repeat');
+  const template = b.daily.slots[0] = makeTask();
+  template.steps = {size:2,slots:[{title:'Read',done:false},null,null,null]};
+  for (const i of [0,1,2]) g.place(b,'daily',0,i);
+  g.setLocked(b,0,true);
+  g.copyTask(b,'board',0);
+  assert.equal(b.daily.slots[1].locked,undefined);
+  b.cells[0].steps.slots[0].done = true;
+  const original = b.cells[0].placement;
+  g.start(b);
+  for (const i of [0,1,2]) g.complete(b,i);
+  assert.equal(g.lines(b).length,1);
+  assert.equal(b.balance,3);
+  assert.deepEqual(g.candidates(b),[]);
+  assert.throws(()=>g.complete(b,0));
+  const before = {...template};
+  template.title = 'Revised';
+  g.syncEverydayEdits(b,before,template);
+  const saved = decode(sql,encode(sql,g.workspace(b))).boards[0];
+  g.shuffle(saved,()=>0);
+  const index = saved.cells.findIndex(c=>c?.repeat);
+  assert.notEqual(index,0);
+  g.finish(saved);
+  const next = saved.cells[index];
+  assert.equal(saved.cells.filter(Boolean).length,1);
+  assert.equal(next.locked,true);
+  assert.equal(next.title,'Revised');
+  assert.equal(next.steps.slots[0].done,false);
+  assert.equal(saved.history[0].title,'Lesson');
+  assert.equal(saved.history[0].steps.slots[0].done,true);
+  assert.notEqual(next.placement,original);
+  assert.equal(saved.events.at(-1).data.placement,next.placement);
+  g.setLocked(saved,index,false);
+  g.start(saved); g.complete(saved,index); g.finish(saved);
+  assert.equal(saved.cells[index],null);
+  assert.equal(saved.balance,1);
+});
+test('locked one-offs can be reset, cleared or returned to the library without a lock', () => {
+  const b = g.createBoard('Repeat');
+  b.temporary.slots[0] = makeTask('Walk','Low','temporary');
+  g.place(b,'temporary',0,0); g.setLocked(b,0,true);
+  g.start(b); g.complete(b,0); g.resetBoard(b,'all');
+  assert.equal(b.cells[0].locked,true);
+  g.removeFromBoard(b,0);
+  assert.equal(b.temporary.slots[0].locked,undefined);
+  g.place(b,'temporary',0,0); g.setLocked(b,0,true);
+  g.start(b); g.complete(b,0); g.resetBoard(b,'grid');
+  assert.ok(b.cells.every(c=>c===null));
+  // Resetting all progress wiped the first placement. Clearing must not place it again.
+  assert.equal(b.events.filter(e=>e.kind==='placed').length,1);
+});
 test('random fill respects separate quotas, protects occupied squares, and records ordinary placements', () => {
   const b = g.createBoard('Fill');
   b.daily.slots[0] = makeTask('Daily must','X');
@@ -196,6 +302,54 @@ test('grouped shuffle stays inside each row and an identical board costs nothing
   assert.throws(() => g.shuffle(full));
   assert.equal(full.balance,4);
 });
+test('draw periods use local minutes, wrap overnight and filter before Must-do and weights', () => {
+  const b = withTasks([0,1,2]);
+  const at = (h,m=0) => +new Date(2026,10,19,h,m);
+  b.cells[0].priority = 'X';
+  b.cells[0].drawPeriods = ['morning','evening'];
+  b.cells[2].priority = 'Low';
+  b.dayStart = '14:30';
+  g.setPeriods(b,g.defaultPeriods.map(p=>p.id==='evening' ? {...p,start:'19:15'} : p));
+  for (const time of [at(0),at(5,59),at(6),at(11,59),at(19,15),at(23,59)]) {
+    assert.deepEqual(g.candidates(b,time),[0]);
+  }
+  for (const time of [at(12),at(14,30),at(19,14)]) {
+    assert.deepEqual(g.candidates(b,time),[1,2]);
+    assert.deepEqual([.65,.67].map(n=>g.draw(b,()=>n,time)),[1,2]);
+  }
+  assert.throws(()=>g.recordDraw(b,0,at(15)),/draw changed/);
+  g.recordDraw(b,2,at(15));
+  assert.equal(b.events.at(-1).data.eligible,2);
+  assert.equal(b.events.at(-1).data.mustDo,0);
+  g.complete(b,1,at(15)); g.complete(b,2,at(15));
+  assert.throws(()=>g.draw(b,Math.random,at(15)),/No tasks match/);
+  g.complete(b,0,at(15));
+  assert.equal(g.active(b).success,true);
+});
+test('period choices follow IDs across edits, removal, locked rounds and SQLite saves', async () => {
+  const sql = await initSqlJs();
+  const b = g.createBoard('Time');
+  b.daily.slots[0] = makeTask();
+  g.place(b,'daily',0,0); g.place(b,'daily',0,1);
+  const before = {...b.cells[0]};
+  b.cells[0].drawPeriods = ['evening','morning'];
+  g.syncEverydayEdits(b,before,b.cells[0]);
+  assert.deepEqual(b.daily.slots[0].drawPeriods,['evening','morning']);
+  g.setLocked(b,0,true); g.start(b); g.complete(b,0);
+  const periods = [{id:'evening',name:'Later',start:'20:00'},{id:'work',name:'Work',start:'07:15'}];
+  assert.throws(()=>g.setPeriods(b,[...periods,{id:'new',name:'New',start:'07:15'}]));
+  g.setPeriods(b,periods);
+  const saved = decode(sql,encode(sql,g.workspace(b))).boards[0];
+  assert.equal(saved.periods[0].id,'work');
+  assert.deepEqual(saved.cells[0].repeat.drawPeriods,['evening']);
+  assert.deepEqual(saved.history[0].drawPeriods,['evening','morning']);
+  g.finish(saved);
+  assert.deepEqual(g.candidates(saved,+new Date(2026,10,18,16)),[]);
+  assert.deepEqual(g.candidates(saved,+new Date(2026,10,18,20)),[0,1]);
+  g.setPeriods(saved,[periods[1]]);
+  assert.equal(saved.cells[0].drawPeriods,undefined);
+  assert.equal(saved.daily.slots[0].drawPeriods,undefined);
+});
 test('weighted draw gives Standard two tickets and X exclusive access', () => {
   const b = withTasks([3,7]); b.cells[7].priority = 'Low';
   assert.deepEqual([0,.34,.67].map(value => g.draw(b,() => value)),[3,3,7]);
@@ -215,17 +369,42 @@ test('custom odds apply per square, survive a save, and give way to Must-do', as
   assert.deepEqual([.2,.8].map(p => g.draw(b,() => p)),[0,2]);
   for (const invalid of [0,-2,1.5,101]) assert.equal(g.validWeights({Standard:invalid,Low:1}),false);
 });
-test('library copies, instance properties and snapshots stay independent', () => {
+test('everyday edits link by source in both directions while priorities, progress and history stay local', () => {
   const b = g.createBoard('Reading');
-  b.daily.slots[0] = makeTask();
-  g.place(b,'daily',0,0); g.place(b,'daily',0,1);
-  g.start(b); b.cells[0].minutes = 59; b.cells[0].priority = 'X';
-  g.complete(b,0);
-  b.daily.slots[0].title = 'New title';
+  const template = b.daily.slots[0] = makeTask();
+  template.steps = {size:2,slots:[null,null,{title:'Review',done:false},null]};
+  for (const i of [0,1,2]) g.place(b,'daily',0,i);
+  g.copyTask(b,'daily',0);
+  const oneOff = b.temporary.slots[0] = {...template,library:'temporary'};
+  g.start(b); g.complete(b,0);
+  const first = b.cells[1], second = b.cells[2];
+  first.steps.slots[2].done = true;
+  first.steps.slots[2].doneDay = '2026-12-02';
+  const before = structuredClone(template);
+  Object.assign(template,{title:'New title',category:'Work',minutes:60,due:'2026-12-05',note:{text:'Page 3'},priority:'Low'});
+  template.steps = {size:3,slots:[null,null,null,{title:'Review draft',done:false},null,null,null,null,null]};
+  g.syncEverydayEdits(b,before,template);
+  for (const peer of [first,second]) {
+    for (const k of ['title','category','minutes','due','note']) assert.deepEqual(peer[k],template[k]);
+    assert.equal(peer.priority,'Standard');
+    assert.equal(peer.steps.slots[3].title,'Review draft');
+  }
+  assert.equal(first.steps.slots[3].doneDay,'2026-12-02');
+  assert.equal(second.steps.slots[3].done,false);
+  const previous = structuredClone(first);
+  first.title = 'Updated on board'; first.priority = 'X'; delete first.note;
+  g.syncEverydayEdits(b,previous,first);
+  for (const peer of [template,second]) {
+    assert.equal(peer.title,'Updated on board'); assert.equal(peer.note,undefined);
+  }
+  assert.equal(template.priority,'Low'); assert.equal(second.priority,'Standard');
+  assert.equal(b.daily.slots[1].title,'Lesson'); assert.equal(oneOff.title,'Lesson');
+  const oldOneOff = {...oneOff}; oneOff.title = 'One-off edit'; g.syncEverydayEdits(b,oldOneOff,oneOff);
+  assert.equal(template.title,'Updated on board');
   assert.equal(b.history[0].title,'Lesson');
   assert.equal(b.history[0].points,1);
-  assert.equal(b.cells[1].priority,'Standard');
-  assert.equal(b.cells[1].source,b.history[0].source);
+  assert.equal(b.history[0].steps.size,2);
+  assert.notEqual(first.placement,second.placement);
   assert.throws(() => g.place(b,'daily',0,0));
 });
 

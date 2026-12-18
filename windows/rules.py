@@ -46,15 +46,25 @@ def line_names(board):
     return "|".join(",".join(map(str, axis)) for axis in lines(board))
 
 
-def candidates(board):
-    tasks = [i for i, c in enumerate(board["cells"]) if task(c)]
+DEFAULT_PERIODS = ({"id": "morning", "start": "06:00"}, {"id": "afternoon", "start": "12:00"},
+                   {"id": "evening", "start": "18:00"})
+
+
+def candidates(board, at=None):
+    now = datetime.now() if at is None else datetime.fromtimestamp(at / 1000)
+    clock = now.strftime("%H:%M")
+    periods = board.get("periods", DEFAULT_PERIODS)
+    period = next((p for p in reversed(periods) if p["start"] <= clock), periods[-1])
+    tasks = [i for i, c in enumerate(board["cells"]) if task(c)
+             and (not c.get("drawPeriods") or period["id"] in c["drawPeriods"])]
     return [i for i in tasks if board["cells"][i]["priority"] == "X"] or tasks
 
 
-def pick(board, rng=random):
+def pick(board, rng=random, at=None):
     require(active(board), "Start a round first.")
-    pool = candidates(board)
-    require(pool, "There are no tasks left to draw.")
+    pool = candidates(board, at)
+    require(pool, "No tasks match this time. You can still pick a square yourself."
+            if any(map(task, board["cells"])) else "There are no tasks left to draw.")
     weights = [board["weights"].get(board["cells"][i]["priority"], 1) for i in pool]
     ticket = int(rng.random() * sum(weights))
     for i, weight in zip(pool, weights):
@@ -98,13 +108,35 @@ def attributes(t, square):
             "square": square}
 
 
-def finish(board, at):
+def fresh_steps(grid):
+    slots = []
+    for step in grid["slots"]:
+        if not step:
+            slots.append(None)
+            continue
+        fresh = dict(title=step["title"], done=False)
+        if "steps" in step:
+            fresh["steps"] = fresh_steps(step["steps"])
+        slots.append(fresh)
+    return dict(size=grid["size"], slots=slots)
+
+
+def finish(board, at, restore_locked=True):
     r = active(board)
     require(r, "Start a round first.")
     record(board, "ended", at, dict(size=board["size"], remaining=distance(board),
                                     completed=sum(map(done, board["cells"]))))
     r["end"] = at
-    board["cells"] = [None if done(c) else c for c in board["cells"]]
+    for i, cell in enumerate(board["cells"]):
+        if not done(cell):
+            continue
+        repeat = cell.get("repeat") if restore_locked else None
+        board["cells"][i] = repeat
+        if repeat:
+            repeat["placement"] = str(uuid4())
+            if "steps" in repeat:
+                repeat["steps"] = fresh_steps(repeat["steps"])
+            record(board, "placed", at, dict(attributes(repeat, i), size=board["size"]))
 
 
 def key(cell):
@@ -140,7 +172,79 @@ def shuffle(board, at, rng):
         spending = board.setdefault("shuffleSpending", {})
         spending[r["day"]] = spending.get(r["day"], 0) + cost
     evaluate(board)
-    record(board, "shuffled", at, dict(completed=cost, size=board["size"], lines=line_names(board)))
+    positions = [""] * cost
+    for i, cell in enumerate(board["cells"]):
+        if done(cell) and "entry" in cell and cell["entry"] < cost:
+            positions[cell["entry"]] = str(i)
+    record(board, "shuffled", at, dict(completed=cost, size=board["size"], lines=line_names(board),
+                                       positions=",".join(positions)))
+
+
+def round_entries(board, r):
+    entries = [item for item in board["history"] if item["round"] == r["id"]]
+    used = {c["entry"] for c in board["cells"] if done(c) and "entry" in c}
+    unused = iter(i for i in range(len(entries)) if i not in used)
+    for i, cell in enumerate(board["cells"]):
+        if done(cell):
+            j = cell["entry"] if "entry" in cell else next(unused, -1)
+            require(0 <= j < len(entries), "A completed square has no matching task in this save.")
+            yield i, j, entries[j]
+
+
+def restore_task(board, i, entry):
+    cell = board["cells"][i]
+    if "repeat" in cell:
+        board["cells"][i] = cell["repeat"]
+        return
+    item = {k: v for k, v in entry.items() if k not in ("round", "at", "points", "activityDay")}
+    if "drawPeriods" in item:
+        ids = {p["id"] for p in board.get("periods", DEFAULT_PERIODS)}
+        kept = [key for key in item.pop("drawPeriods") if key in ids]
+        if kept:
+            item["drawPeriods"] = kept
+    board["cells"][i] = item
+
+
+def undo_completion(board, index):
+    r = active(board)
+    require(r and done(board["cells"][index]), "Choose a completed square in the current round.")
+    _, ordinal, entry = next(row for row in round_entries(board, r) if row[0] == index)
+    restore_task(board, index, entry)
+    board["history"] = [item for item in board["history"] if item is not entry]
+    for cell in board["cells"]:
+        if done(cell) and cell.get("entry", -1) > ordinal:
+            cell["entry"] -= 1
+    refund, removed, kept_line, square = 0, False, False, ""
+    events = []
+    for event in board["events"]:
+        if event["round"] != r["id"]:
+            events.append(event)
+            continue
+        kind, data = event["kind"], event["data"]
+        if kind == "completed" and entry.get("placement") and data.get("placement") == entry["placement"]:
+            removed, square = True, str(data["square"])
+            continue
+        if removed:
+            if kind in ("drawn", "shuffled"):
+                data["completed"] = max(0, data["completed"] - 1)
+            if kind == "shuffled":
+                refund += 1
+                positions = data.get("positions", "").split(",")
+                square = positions.pop(ordinal) if ordinal < len(positions) else ""
+                if "positions" in data:
+                    data["positions"] = ",".join(positions)
+            if data.get("lines"):
+                data["lines"] = "|".join(line for line in data["lines"].split("|")
+                                         if (square or str(index)) not in line.split(","))
+        kept_line |= bool(data.get("lines"))
+        events.append(event)
+    board["events"] = events
+    if refund and "shuffleSpending" in board:
+        spending = board["shuffleSpending"]
+        spending[r["day"]] = max(0, spending.get(r["day"], 0) - refund)
+    board["balance"] = max(0, board["balance"] - entry["points"] + refund)
+    r["success"] = r["success"] and kept_line and not any(task(c) and c["priority"] == "X" for c in board["cells"])
+    evaluate(board)
 
 
 def reset(board, scope, at, expected_day):
@@ -150,7 +254,7 @@ def reset(board, scope, at, expected_day):
             if task(c):
                 record(board, "removed", at, attributes(c, i))
         if r:
-            finish(board, at)
+            finish(board, at, restore_locked=False)
         board["cells"] = [None] * len(board["cells"])
         return
     require(scope in ("all", "today"), "Invalid reset.")
@@ -158,15 +262,8 @@ def reset(board, scope, at, expected_day):
     require(scope == "all" or expected_day == today, "A new board day has begun. Open Reset again to review the date.")
     removed = {item["id"] for item in board["rounds"] if scope == "all" or item["day"] == today}
     if r and r["id"] in removed:
-        entries = [item for item in board["history"] if item["round"] == r["id"]]
-        used = {c["entry"] for c in board["cells"] if done(c) and "entry" in c}
-        unused = iter(i for i in range(len(entries)) if i not in used)
-        for i, cell in enumerate(board["cells"]):
-            if done(cell):
-                j = cell["entry"] if "entry" in cell else next(unused, -1)
-                require(0 <= j < len(entries), "A completed square has no matching task in this save.")
-                board["cells"][i] = {k: v for k, v in entries[j].items()
-                                     if k not in ("round", "at", "points", "activityDay")}
+        for i, _, entry in round_entries(board, r):
+            restore_task(board, i, entry)
     earned = sum(e["points"] for e in board["history"] if e["round"] in removed)
     spent = board.get("shuffleSpending", {}).pop(today, 0)
     board["balance"] = 0 if scope == "all" else max(0, board["balance"] - earned + spent)
@@ -210,6 +307,7 @@ def library_action(board, action, at):
         target = empty_library_slot(board, original["library"])
         item = dict(deepcopy(original), source=str(uuid4()))
         item.pop("placement", None)
+        item.pop("locked", None)
         board[item["library"]]["slots"][target] = item
         record(board, "created", at, {k: item[k] for k in ("source", "library", "category", "priority")})
     else:
@@ -251,7 +349,7 @@ def transfer(board, action, at):
         slots = board[library]["slots"]
         if library == "temporary" or (dest and not any(c and c["source"] == t["source"] for c in slots)):
             free = empty_library_slot(board, library, (dest or {}).get("slot"))
-            slots[free] = {k: v for k, v in t.items() if k != "placement"}
+            slots[free] = {k: v for k, v in t.items() if k not in ("placement", "locked")}
     cells[i] = None
     record(board, "removed", at, attributes(t, i))
     evaluate(board)
@@ -281,11 +379,20 @@ def apply(board, action, at=None, rng=random):
         require(any(map(task, cells)), "Place at least one task before starting.")
         board["rounds"].append(dict(id=str(uuid4()), day=day(at, board["dayStart"]),
                                     start=at, end=None, success=False))
+    elif kind == "undoCompletion":
+        undo_completion(board, index_of(cells, action["index"]))
+    elif kind == "lock":
+        t = cells[index_of(cells, action["index"])]
+        require(task(t) and isinstance(action["locked"], bool), "Select an unfinished task.")
+        if action["locked"]:
+            t["locked"] = True
+        else:
+            t.pop("locked", None)
     elif kind in ("complete", "recordDraw"):
         i = index_of(cells, action["index"])
         t = cells[i]
         if kind == "recordDraw":
-            pool = candidates(board)
+            pool = candidates(board, at)
             require(r and i in pool, "The draw changed. Please draw again.")
         else:
             require(r and task(t), "Select an unfinished task in an active round.")
@@ -297,6 +404,8 @@ def apply(board, action, at=None, rng=random):
             points = max(1, t["minutes"] // 30)
             board["history"].append(dict(t, points=points, at=at, round=r["id"], activityDay=day(at, board["dayStart"])))
             cells[i] = dict(done=True, entry=cost)
+            if t.get("locked"):
+                cells[i]["repeat"] = deepcopy(t)
             board["balance"] += points
             record(board, "completed", at, dict(data, lines=line_names(board)))
             evaluate(board, just_completed=True)
@@ -317,7 +426,8 @@ def apply(board, action, at=None, rng=random):
     else:
         raise ValueError("Unknown board action.")
     if "noteImages" in board:
-        items = board["cells"] + board["daily"]["slots"] + board["temporary"]["slots"] + board["history"]
+        placed = [c.get("repeat") if done(c) else c for c in board["cells"]]
+        items = placed + board["daily"]["slots"] + board["temporary"]["slots"] + board["history"]
         used = {t.get("note", {}).get("image") for t in items if task(t)}
         board["noteImages"] = {k: v for k, v in board["noteImages"].items() if k in used}
         if not board["noteImages"]:

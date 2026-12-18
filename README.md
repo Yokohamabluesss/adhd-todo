@@ -19,7 +19,7 @@ When the whole list feels overwhelming, leave ideas in the Everyday and One-off 
 Put what is on your mind on the board. If that is “Write my paper”, save it once in the Everyday library and place three copies with that same name. Each eligible copy gets a chance in the draw. When one comes up, do as much writing as suits this turn.
 
 1. **Choose what goes on the board.** In **Set up**, add a task to a library and tap an empty square to place it, or drag it there. Everyday tasks can be used repeatedly. One-off tasks move onto the board. Leave as many squares empty as you like. Drag an unfinished task back to its own library to take it off the board.
-2. **Draw or pick a task.** While any Must-do squares remain, the draw chooses only among them, with equal chances. Otherwise each Standard square has twice the weight of a Low square by default. Adjust the weights in **Set up → Board settings**. **Guide → How the draw works** shows the odds for your board. You can always choose a square yourself.
+2. **Draw or pick a task.** If any Must-do squares are eligible now, the draw chooses only among them, with equal chances. Otherwise each Standard square has twice the weight of a Low square by default. Adjust the weights in **Set up → Board settings**. **Guide → How the draw works** shows the odds for your board. You can always choose a square yourself.
 3. **Take a small step.** Select a square and open **Task steps** to give it a 2×2 step grid. Finishing a step clears its text. Confirm **Complete task** on the main board when the whole task is done. Right-click a square to edit the task, open its steps or add a note. Choose **Copy task** to put an independent copy in its library. In **Set up**, drag a library task to the other library to change its type. Notes support text, clickable web links and one JPEG, PNG or WebP image. Select the square to open its note from the card beneath the controls.
 4. **Decide when to stop.** A full row, column or main diagonal of squares completed this round makes a Bingo. A line plus all Must-do tasks finished earns success. Finishing everything on a sparse board also succeeds. Each main task earns one point per full 30 planned minutes, with a minimum of one. A shuffle costs one point per square already completed this round and moves the completion marks too. Choose **End round** when you’re ready. Unfinished tasks and their steps carry over.
 
@@ -49,6 +49,18 @@ On Windows PowerShell, use `npm.cmd` if needed. For the production build, stop t
 3. The phone keeps its own progress. To move an open round between devices, export and import a save as described below.
 
 ## Saves and board settings
+
+The board shows the first unfinished step in grid order, skipping blank squares. In a note, press Tab or use the indent button. Select text and choose **B** or a color to highlight it.
+
+Tap 🔓 in the top right of a task to keep that copy on the board across rounds. Tap 🔒 to unlock it. Completing a locked task earns points and counts toward Bingo as usual. When you end the round, the task returns with its steps reset. If you shuffle, the lock moves with the task.
+
+**Completed a task by mistake?** Before you end the round, tap its ✓ and confirm **Undo completion**. The task returns where the check mark is now, with its notes and step progress intact. The board reverses the points, removes the completion from Stats and checks Bingo again. Each shuffle since that completion refunds one point.
+
+In **Set up → Board settings → Draw times**, add or rename periods and set their local start times. The defaults are Morning at 06:00, Afternoon at 12:00 and Evening at 18:00. Evening runs until the next morning. Select **Morning** and **Evening** on a task to skip afternoon draws. Leave all boxes unchecked for all day. The draw checks the time before applying Must-do priority and weights. You can still select any task yourself. Random fill, Bingo and the board day are unchanged.
+
+Edit an everyday task on the board or in its library to update its name, category, planned time, due date, note and step layout across its unfinished squares. Each square keeps its own priority and step progress. Completed records keep their original details.
+
+Under **Set up → Edit board reminders**, you can write one main goal for the board. Choose a task category from the dropdown to write what you want to do next in that category. You can switch categories before saving. Filled-in lines appear at the bottom of the Board page.
 
 In **Set up → Random fill**, choose how many empty squares to reserve for everyday tasks (default 6, capped at the number of empty squares). On a board with nine empty squares, choosing six reserves three for one-offs. Each library draws its Must-dos first, randomly if there are too many. Standard and Low have equal chances during filling. Each library entry is picked at most once per fill. If a library runs short, its spare squares stay empty.
 
@@ -110,7 +122,7 @@ The author designed the task flow and game rules. AI assisted with implementatio
 把眼前惦记的事放上来就好。比如今天更想写论文，就在日常库只存一份「写论文」，在主棋盘放三个同名格。每个符合抽选条件的格子都有自己的机会。抽到时，这一回合想写多少就写多少。
 
 1. **只摆眼前想面对的事。** 在 **Set up**（摆盘）中往库里添加任务，再点一个空格放上去，也可以拖放。日常任务可反复取用，临时任务会从库里移到主板。棋盘可以留白。想撤下一项，在摆盘页把它拖回原来的任务库。
-2. **让棋盘选，也可以自己挑。** 只要还有必做任务，就只在必做格之间等概率抽选。其余时候，每个标准格的默认权重是低优先级格的两倍。在 **摆盘 → 棋盘设置** 调整权重，在 **使用指南** 查看当前盘面的实际概率。你随时可以手选其他任务。
+2. **让棋盘选，也可以自己挑。** 如果当前时段有可抽的必做任务，就只在这些必做格之间等概率抽选。其余时候，每个标准格的默认权重是低优先级格的两倍。在 **摆盘 → 棋盘设置** 调整权重，在 **使用指南** 查看当前盘面的实际概率。你随时可以手选其他任务。
 3. **先动一小步。** 选中格子，打开 **Task steps**（任务步骤），从 2×2 的步骤矩阵开始。完成子步骤会清空子格文字。等整件事做完，再到主板确认 **完成任务**。电脑上右键格子可编辑任务、打开步骤或添加备注。点**复制任务**会在对应库里新建副本。在**摆盘**页把库里的任务拖到另一个库，即可转换类型。备注支持文字、可点击的网址和一张 JPEG、PNG 或 WebP 图片。选中格子后，点操作栏下方的备注卡片即可查看详情。
 4. **自己决定何时收工。** 本轮亲手完成一整行、一整列或一条大对角线即可 Bingo。有连线且必做任务全部完成，本轮成功；盘面留白时做完摆上的所有任务，也算成功。主任务按预计时长每满 30 分钟给 1 点，最少 1 点。打乱花费等于本轮已完成格数，完成标记也跟着移动。想收工时点 **结束本轮**，未完成的任务和步骤会留到下一轮。
 
@@ -140,6 +152,18 @@ Windows PowerShell 下可用 `npm.cmd`。要使用正式构建，先停止开发
 3. 手机独立保存进度。要把电脑上进行的轮次带到手机，可以用下面的存档功能。
 
 ## 存档与棋盘设置
+
+棋盘格按步骤编号显示第一条未完成的内容，自动跳过空格。编辑备注时，按 Tab 或点缩进按钮即可缩进。选中文字后，点 **B** 加粗，或点色块改变文字颜色。
+
+点任务格右上角的 🔓 锁定这一份任务，点 🔒 解锁。锁定任务完成后照常显示勾号、计分并参与 Bingo。手动结束本轮后，它会回到棋盘，步骤从头开始。打乱棋盘时，锁跟着任务一起移动。
+
+**误点了完成？** 在本轮结束前，点对应的 ✓，核对任务名后确认**撤销完成**。任务会回到勾号当前所在的格子，保留备注和步骤进度。棋盘会撤回点数、移除本次完成记录并重新判断 Bingo。完成这格之后每次打乱多花的 1 点也会退回。
+
+在 **摆盘 → 棋盘设置 → 可抽选时段** 中增删时段、修改名称和本地开始时间。默认上午从 06:00 开始，下午从 12:00 开始，晚上从 18:00 持续到次日 06:00。给任务只勾选**上午**和**晚上**，下午就不会抽到它。不勾选则全天可抽。抽选先按时间筛选，再按必做优先和权重抽取。时段不影响手选、随机填充、Bingo 或统计日的划分。
+
+在棋盘或日常库编辑任务时，名称、分类、预计时长、截止日期、备注和步骤布局会同步到库和所有关联的未完成格。每格的优先级和步骤完成进度独立，完成记录保留当时的信息。
+
+在 **摆盘 → 编辑棋盘提醒** 里，可以为这块棋盘写一个当前主要目标，再从下拉框选择任务分类，分别填写各分类近期要做的事。可以切换几个分类后一起保存，已填写的行会显示在棋盘页底部。
 
 在**摆盘 → 随机填充**中，选择给日常任务预留几个空格。默认 6 格，空位不足 6 格时取实际空位数。比如主板有 9 个空格，选 6 个日常，就给临时任务留 3 格。各库分别优先抽必做，必做超额就随机选；剩下的标准和低优先级等概率。一次填充中每个库格最多入选一次，某库任务不够就留空。
 

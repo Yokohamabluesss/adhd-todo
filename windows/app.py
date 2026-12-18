@@ -112,8 +112,9 @@ def edge_window(url, data_dir):
     for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
         edge = Path(os.environ.get(variable, "")) / "Microsoft/Edge/Application/msedge.exe"
         if edge.is_file():
+            # Keep the app window in the process we wait on so the local server stays alive.
             return subprocess.Popen([str(edge), "--app=" + url, "--user-data-dir=" + str(data_dir / "window"),
-                                     "--no-first-run", "--disable-background-mode",
+                                     "--no-first-run", "--disable-background-mode", "--edge-skip-compat-layer-relaunch",
                                      "--disable-features=Translate,msEdgeStartupBoost"])
     raise RuntimeError("Install Microsoft Edge to open the Windows app window.")
 

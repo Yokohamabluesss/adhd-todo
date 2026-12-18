@@ -31,6 +31,23 @@ try {
   await page.mouse.move(0,0);
   await page.locator('#tip-action-start').waitFor({state:'hidden'});
   await click('Set up');
+  await cell(0).click();
+  for (const toggle of ['中文','English']) {
+    await click(toggle);
+    for (const width of [320,860,1280]) {
+      await page.setViewportSize({width,height:850});
+      const grid = page.locator('.setup-actions');
+      const boxes = await grid.locator(':scope > *').evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
+      assert.equal(boxes.length,7);
+      for (const row of [0,2,4]) {
+        assert.equal(boxes[row].y,boxes[row+1].y);
+        assert.ok(boxes[row].right < boxes[row+1].left);
+      }
+      assert.equal(boxes[6].left,boxes[0].left);
+      assert.equal(boxes[6].right,boxes[1].right);
+      assert.ok(await grid.locator('button').evaluateAll(buttons => buttons.every(b => b.scrollWidth <= b.clientWidth + 1)));
+    }
+  }
   await button(page,'Board settings').hover();
   assert.equal(await page.locator('#tip-action-settings').isVisible(),false);
   await button(page,'About Board settings').hover();
@@ -216,6 +233,7 @@ try {
   await page.getByLabel('Step 2 name').fill('Find notes');
   assert.equal(await page.locator('.step-editor input[type=checkbox]').count(),0);
   await confirm('Save steps');
+  await cell(1).locator('.next-step').filter({hasText:'Draft outline'}).waitFor();
   await cell(1).click({button:'right'});
   await page.locator('.task-menu').getByRole('button',{name:'Edit task'}).click();
   await page.getByLabel('Task name').fill('Revised outline'); await confirm('Save task');
@@ -224,6 +242,7 @@ try {
   await confirm('Step 1, Draft outline'); await confirm('Complete step'); await confirm('Cancel');
   await confirm('Complete step'); await confirm('Confirm completion');
   await page.getByRole('button',{name:'Step 1, Completed'}).waitFor();
+  assert.equal(await cell(1).locator('.next-step').textContent(),'↳ Find notes');
   await page.reload(); await cell(1).click(); await click('Task steps');
   assert.ok(await page.getByRole('button',{name:'Step 1, Completed'}).isDisabled());
   assert.equal(await page.getByText('Draft outline',{exact:true}).count(),0);
@@ -291,8 +310,8 @@ try {
   await click('Update');
   await page.getByRole('heading',{name:'Planned updates'}).waitFor();
   await page.getByRole('heading',{name:'Latest changes'}).waitFor();
-  await page.locator('time[datetime="2026-11-26"]').waitFor();
-  await page.getByText(/Randomly fill empty board squares/).waitFor();
+  await page.locator('time[datetime="2026-12-17"]').waitFor();
+  await page.getByText(/Tap a ✓ to undo a completion/).waitFor();
   await page.getByText(/optional task timer and Pomodoro/).waitFor();
   await click('Stats');
   assert.equal(await button(page,'Explore sample board').count(),0);
@@ -415,6 +434,8 @@ try {
   await click('+ Board'); await page.getByLabel('Board name').fill('Notes test'); await confirm('Create board');
   await click('Set up board'); await slot('daily',0).click();
   await page.getByLabel('Task name').fill('Read');
+  await page.getByRole('combobox',{name:'Category',exact:true}).selectOption('new');
+  await page.getByLabel('New category',{exact:true}).fill('Reading');
   await page.getByText('Task note (optional)',{exact:true}).click();
   const originalNote='Read https://example.com/page?q=1&lang=en.\nAlso see (https://example.org/Title_(book)).';
   await page.getByLabel('Note text').fill(originalNote);
@@ -433,22 +454,51 @@ try {
   await cell(0).click(); await cell(0).getByText('Read',{exact:true}).waitFor();
   await slot('daily',0).click(); await cell(1).click();
   await cell(1).getByText('Read',{exact:true}).waitFor();
+  await slot('daily',0).click();
+  await page.locator('[data-action="edit-library"]').click();
+  await page.getByLabel('Task name').fill('Read the chapter');
+  await page.locator('input[name=priority][value=X]').check();
+  await confirm('Save task');
+  for (const i of [0,1]) {
+    await cell(i).getByText('Read the chapter',{exact:true}).waitFor();
+    assert.equal(await cell(i).locator('small.priority-Standard').count(),1);
+  }
+  await cell(0).click({button:'right'});
+  await page.locator('.task-menu').getByRole('button',{name:'Edit task'}).click();
+  await page.getByLabel('Task name').fill('Read');
+  await page.locator('input[name=priority][value=Low]').check();
+  await confirm('Save task'); await slot('daily',0).getByText('Read',{exact:true}).waitFor();
+  assert.ok(await slot('daily',0).evaluate(el => el.classList.contains('priority-X')));
+  await cell(1).getByText('Read',{exact:true}).waitFor();
   await cell(0).click({button:'right'});
   await page.locator('.task-menu').getByRole('button',{name:'Edit note'}).click();
-  await page.getByLabel('Note text').fill('Only this square'); await confirm('Save note');
+  const sharedNote = '\tShared reading list: ' + originalNote;
+  const editor = page.getByLabel('Note text');
+  await editor.fill(sharedNote.slice(1));
+  await editor.press('Control+Home');
+  await editor.press('Tab');
+  await editor.press('Control+Shift+ArrowRight');
+  await confirm('Bold'); await confirm('Blue');
+  await confirm('Save note');
+  await page.locator('.note-preview b').filter({hasText:'Shared'}).waitFor();
   await button(page,'View task note').click();
-  await page.getByRole('dialog').getByText('Only this square',{exact:true}).waitFor();
+  assert.equal(await page.locator('.note-details p').textContent(),sharedNote);
+  assert.equal(await page.locator('.note-details b').first().evaluate(el=>getComputedStyle(el).color),'rgb(23, 95, 161)');
   assert.ok(await page.getByAltText('Task note attachment').evaluate(img=>img.complete && img.naturalWidth>0));
   await confirm('Edit note'); await confirm('Remove image'); await confirm('Cancel');
+  await click('View task note'); await confirm('Edit note');
+  await editor.press('Control+a'); await confirm('Green'); await confirm('Save note');
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
   await click('Board'); await cell(1).click(); await checkNoteCard();
   await page.setViewportSize({width:390,height:844});
   await checkNoteCard();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.setViewportSize({width:1280,height:850});
   await click('View task note');
+  assert.equal(await page.locator('.note-details b').first().evaluate(el=>getComputedStyle(el).color),'rgb(24, 117, 83)');
   assert.deepEqual(await page.locator('.note-details a').evaluateAll(links=>links.map(a=>a.href)),
     ['https://example.com/page?q=1&lang=en','https://example.org/Title_(book)']);
-  assert.equal(await page.locator('.note-details p').textContent(),originalNote); await confirm('Close');
+  assert.equal(await page.locator('.note-details p').textContent(),sharedNote); await confirm('Close');
   await click('Saves');
   const noteDownload=page.waitForEvent('download'); await confirm('Download all boards');
   const noteFile=await readFile(await (await noteDownload).path());
@@ -459,20 +509,25 @@ try {
   await confirm('Replace boards'); await page.locator('dialog[open]').waitFor({state:'hidden'});
   await page.reload(); await page.locator('#boards').selectOption({label:'Notes test'}); await cell(0).click();
   await click('View task note'); await page.getByAltText('Task note attachment').waitFor();
+  await page.locator('.note-details b').filter({hasText:'Shared'}).waitFor();
   await confirm('Edit note'); await confirm('Remove image'); await page.getByLabel('Note text').fill(''); await confirm('Save note');
   await page.locator('dialog[open]').waitFor({state:'hidden'});
   assert.equal(await button(page,'View task note').count(),0);
   await cell(0).click({button:'right'}); await page.locator('.task-menu').getByRole('button',{name:'Add note'}).click();
   await page.getByLabel('Note text').fill('Text only'); await confirm('Save note');
-  await cell(1).click(); await click('View task note'); await page.getByAltText('Task note attachment').waitFor();
-  assert.equal(await page.locator('.note-details p').textContent(),originalNote); await confirm('Close');
+  await cell(1).click(); await click('View task note');
+  assert.equal(await page.getByAltText('Task note attachment').count(),0);
+  assert.equal(await page.locator('.note-details p').textContent(),'Text only'); await confirm('Close');
   await click('Set up');
   await cell(0).dragTo(page.getByRole('heading',{name:'Everyday library'}));
   await page.locator('[data-cell="0"].empty').waitFor();
   assert.equal(await page.locator('[data-library="daily"]:not(.vacant)').count(),1);
   assert.match(await cell(1).getAttribute('aria-label'),/Read/);
   await slot('temporary',0).click();
-  await page.getByLabel('Task name').fill('Return this one-off'); await confirm('Save task');
+  await page.getByLabel('Task name').fill('Return this one-off');
+  await page.getByRole('combobox',{name:'Category',exact:true}).selectOption('new');
+  await page.getByLabel('New category',{exact:true}).fill('Errands');
+  await confirm('Save task');
   await page.locator('.libcell.selected').waitFor();
   await cell(2).click(); await cell(2).getByText('Return this one-off').waitFor();
   await click('Start round'); await button(page,'Draw a task').waitFor(); await click('Set up');
@@ -511,19 +566,54 @@ try {
   await slot('daily',1).getByText('Read').waitFor();
   assert.equal(await slot('temporary',3).textContent(),'+');
   const boardCount = await page.locator('#boards option').count();
+  const reminders = page.locator('.board-reminders');
+  const saveReminders = async (goal, edits, decision='Save reminders') => {
+    await click('Set up');
+    await page.locator('.board-sidebar').getByRole('button',{name:'Edit board reminders'}).click();
+    await page.getByLabel('Current main goal').fill(goal);
+    for (const [category,value] of edits) {
+      await page.getByRole('combobox',{name:'Category',exact:true}).selectOption(category);
+      await page.getByLabel('Near-term priorities').fill(value);
+    }
+    await confirm(decision); await page.locator('dialog[open]').waitFor({state:'hidden'});
+    assert.equal(await reminders.count(),0);
+    await click('Board');
+  };
+  await click('Board'); assert.equal(await reminders.count(),0);
+  await saveReminders('  Finish <draft>  ',[['Reading','Book & read'],['Errands','Return the books']]);
+  assert.deepEqual(await reminders.locator('dd').allTextContents(),['Finish <draft>','Return the books','Book & read']);
   await click('Saves');
   const singleDownload = page.waitForEvent('download');
   await confirm('Download current board');
   const boardFile = await readFile(await (await singleDownload).path());
+  // Mix in the text field used by earlier releases to exercise a real SQLite import.
+  const reminderDb = new sql.Database(boardFile);
+  reminderDb.run("UPDATE boards SET layout=json_set(layout,'$.nearTermPriorities','Old reminder')");
+  const reminderFile = Buffer.from(reminderDb.export());
+  reminderDb.close();
   for (const decision of ['Cancel','Add board']) {
-    await page.locator('#import').setInputFiles({name:'one.sqlite',mimeType:'application/octet-stream',buffer:boardFile});
+    await page.locator('#import').setInputFiles({name:'one.sqlite',mimeType:'application/octet-stream',buffer:reminderFile});
     await confirm(decision);
     await page.locator('dialog[open]').waitFor({state:'hidden'});
     assert.equal(await page.locator('#boards option').count(),boardCount + Number(decision==='Add board'));
   }
   await page.getByRole('heading',{name:'Notes test (2)',exact:true}).waitFor();
+  await page.reload(); await page.locator('#boards').selectOption({label:'Notes test (2)'});
+  await reminders.getByText('Book & read').waitFor();
+  await reminders.getByText('Old reminder').waitFor();
+  await saveReminders('  ',[['Reading','changed'],['Errands','']],'Cancel');
+  await reminders.getByText('Return the books').waitFor();
+  await saveReminders('  ',[['',''],['Errands','  ']]);
+  assert.deepEqual(await reminders.locator('dt').allTextContents(),['Reading']);
+  await saveReminders('Read',[['Reading','']]);
+  assert.deepEqual(await reminders.locator('dt').allTextContents(),['Current main goal']);
+  await saveReminders('',[]); assert.equal(await reminders.count(),0);
+  await page.locator('#boards').selectOption({label:'Notes test'});
+  await reminders.getByText('Finish <draft>').waitFor();
+  await page.locator('#boards').selectOption({label:'Notes test (2)'});
+  await page.getByRole('heading',{name:'Notes test (2)',exact:true}).waitFor();
   await cell(1).click(); await click('View task note');
-  await page.getByAltText('Task note attachment').waitFor();
+  await page.getByRole('dialog').getByText('Text only',{exact:true}).waitFor();
   await confirm('Close');
   await click('Set up');
   const beforeFill = await page.locator('.cell.empty').count();
@@ -538,6 +628,65 @@ try {
   await confirm('Fill squares');
   await page.waitForFunction(n=>document.querySelectorAll('.cell.empty').length===n,beforeFill-2);
   assert.equal(await page.locator('[data-library="temporary"]:not(.vacant)').count(),0);
+  await click('+ Board'); await page.getByLabel('Board name').fill('Lock test'); await confirm('Create board');
+  await click('Set up board'); await slot('daily',0).click();
+  await page.getByLabel('Task name').fill('Repeat me'); await confirm('Save task');
+  await page.locator('.libcell.selected').waitFor(); await cell(0).click();
+  const lock = page.locator('[data-lock="0"]');
+  assert.equal(await lock.textContent(),'🔓');
+  await lock.click(); await page.locator('[data-lock="0"][aria-pressed=true]').waitFor();
+  await click('Start round'); await button(page,'Draw a task').waitFor();
+  await cell(0).click(); await click('Complete task'); await confirm('Complete task');
+  await page.locator('[data-cell="0"].done').waitFor();
+  assert.equal(await lock.count(),0);
+  await page.reload(); await page.locator('#boards').selectOption({label:'Lock test'});
+  await page.locator('[data-cell="0"].done').waitFor();
+  await cell(0).click();
+  await page.getByRole('dialog').getByText(/Restore “Repeat me”/).waitFor();
+  await confirm('Cancel');
+  await page.locator('[data-cell="0"].done').click();
+  await confirm('Undo completion');
+  await cell(0).getByText('Repeat me').waitFor();
+  assert.equal(await lock.textContent(),'🔒');
+  await page.locator('.counter').getByText('0 completed',{exact:true}).waitFor();
+  await click('Complete task'); await confirm('Complete task');
+  await page.locator('[data-cell="0"].done').waitFor();
+  await click('End round'); await confirm('End round');
+  await cell(0).getByText('Repeat me').waitFor();
+  assert.equal(await lock.textContent(),'🔒');
+  await lock.click(); await page.locator('[data-lock="0"][aria-pressed=false]').waitFor();
+  await click('Set up'); await click('Board settings');
+  await page.locator('.period-settings summary').click();
+  await confirm('+ Time period');
+  const periodRows = page.locator('[data-period]');
+  assert.equal(await periodRows.count(),4);
+  await periodRows.last().getByRole('button').click();
+  const starts = page.getByLabel('Starts at',{exact:true});
+  await starts.nth(2).fill('12:00');
+  await confirm('Save settings');
+  assert.equal(await starts.nth(2).evaluate(el=>el.validity.customError),true);
+  // Use the actual local clock for both the web app and Python. Make it afternoon now.
+  const hour = new Date().getHours();
+  for (const [i,offset] of [-5,-1,3].entries()) {
+    await starts.nth(i).fill(String((hour+offset+24)%24).padStart(2,'0')+':00');
+  }
+  await confirm('Save settings');
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  await cell(0).click(); await click('Edit task');
+  const morning = page.getByRole('checkbox',{name:/Morning/});
+  const evening = page.getByRole('checkbox',{name:/Evening/});
+  await morning.check(); await evening.check(); await confirm('Save task');
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  await slot('daily',0).click(); await click('Edit task');
+  assert.ok(await morning.isChecked() && await evening.isChecked());
+  await confirm('Cancel');
+  await click('Start round'); await click('Draw a task');
+  await page.locator('#notice').getByText(/No tasks match this time/).waitFor();
+  await cell(0).click(); await click('Edit task');
+  await morning.uncheck(); await evening.uncheck(); await confirm('Save task');
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  await click('Draw a task');
+  await page.locator('#notice').getByText(/Drawn: Repeat me/).waitFor();
   assert.deepEqual(errors,[]);
   console.log('Browser flow passed, including refresh, concurrent completion, invalid import, SQLite round trip and narrow viewport.');
 } finally { await browser.close(); }

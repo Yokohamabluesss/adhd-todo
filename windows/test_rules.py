@@ -45,7 +45,7 @@ class DesktopTests(unittest.TestCase):
                             return a.get("random", 0.31)
                     def run():
                         if a["kind"] == "pick":
-                            return rules.pick(b, Fixed())
+                            return rules.pick(b, Fixed(), step["at"])
                         rules.apply(b, a, at=step["at"], rng=Fixed())
                     if step["error"]:
                         with self.assertRaises(ValueError) as exc:
@@ -80,6 +80,14 @@ class DesktopTests(unittest.TestCase):
                 invalid["state"]["boards"][0]["rounds"] *= 2
                 db.request("save", invalid)
             self.assertEqual(Store(path, schema).request("state"), saved)
+            undo = dict(board=b["id"], action=dict(kind="undoCompletion", index=0), revision=3)
+            db.request("action", undo)
+            with self.assertRaises(Conflict):
+                db.request("action", undo)
+            restored = Store(path, schema).request("state")["state"]["boards"][0]
+            self.assertEqual((restored["balance"], restored["history"], restored["events"]), (0, [], []))
+            self.assertFalse(restored["rounds"][0]["success"])
+            self.assertEqual(restored["cells"][0]["title"], b["cells"][0]["title"])
 
 
 if __name__ == "__main__":

@@ -3,8 +3,12 @@ export type Library = 'daily' | 'temporary';
 export interface Step { title: string; done: boolean; doneDay?: string; steps?: StepGrid }
 export interface StepGrid { size: number; slots: (Step | null)[] }
 export const priorityNames: Record<Priority, string> = { X: 'Must-do', Standard: 'Standard', Low: 'Low' };
+export interface NoteFormat { start: number; end: number; bold?: boolean; color?: string }
+export interface TaskNote { text: string; image?: string; formats?: NoteFormat[] }
 export interface Task {
-  note?: { text:string; image?:string };
+  drawPeriods?: string[];
+  locked?: boolean;
+  note?: TaskNote;
   placement?: string;
   source: string;
   library: Library;
@@ -15,12 +19,16 @@ export interface Task {
   category: string;
   steps?: StepGrid;
 }
-export interface Done { done: true; entry?: number }
+export interface Done { done: true; entry?: number; repeat?: Task }
 export type Cell = Task | Done | null;
 export interface Shelf { size: number; slots: (Task | null)[] }
 export interface Round { id: string; day: string; start: number; end: number | null; success: boolean }
 export interface Completion extends Task { round: string; at: number; points: number; activityDay?: string }
 export interface Board {
+  periods?: DrawPeriod[];
+  mainGoal?: string;
+  nearTermPriorities?: string; // Earlier saves had one priority without a category.
+  categoryPriorities?: Record<string,string>;
   noteImages?: Record<string,string>;
   categories?: string[];
   sample?: boolean;
@@ -35,7 +43,7 @@ export interface Board {
 }
 export function discardUnusedImages(b:Board) {
   if(!b.noteImages) return;
-  const used=new Set([...b.cells,...b.daily.slots,...b.temporary.slots,...b.history]
+  const used=new Set([...b.cells.map(placedTask),...b.daily.slots,...b.temporary.slots,...b.history]
     .flatMap(t=>isTask(t) && t.note?.image ? [t.note.image]:[]));
   for(const key of Object.keys(b.noteImages)) if(!used.has(key)) delete b.noteImages[key];
   if(!Object.keys(b.noteImages).length) delete b.noteImages;
@@ -68,8 +76,46 @@ export function check(condition: unknown, message: string): asserts condition {
 }
 export const isTask = (c: Cell | undefined): c is Task => !!c && 'source' in c;
 export const isDone = (c: Cell): c is Done => !!c && 'done' in c;
+// A locked completion keeps an editable copy separate from its historical snapshot.
+export const placedTask = (c: Cell) => isDone(c) ? c.repeat : c;
+export interface DrawPeriod { id: string; name: string; start: string }
+export const defaultPeriods: readonly DrawPeriod[] = [
+  {id:'morning',name:'Morning',start:'06:00'},
+  {id:'afternoon',name:'Afternoon',start:'12:00'},
+  {id:'evening',name:'Evening',start:'18:00'},
+];
+export function validPeriods(periods: DrawPeriod[]) {
+  return Array.isArray(periods) && periods.length > 0 &&
+    periods.every(p => p && typeof p.id === 'string' && p.id.trim() &&
+      typeof p.name === 'string' && p.name.trim() && validDayStart(p.start)) &&
+    new Set(periods.map(p => p.id)).size === periods.length &&
+    new Set(periods.map(p => p.name.trim().toLowerCase())).size === periods.length &&
+    new Set(periods.map(p => p.start)).size === periods.length;
+}
+export function setPeriods(b: Board, periods: DrawPeriod[]) {
+  check(validPeriods(periods),'Give each time period a unique name and start time.');
+  b.periods = [...periods].sort((a,b) => a.start.localeCompare(b.start));
+  for (const task of [...b.daily.slots,...b.temporary.slots,...b.cells.map(placedTask)]) {
+    if (isTask(task)) trimPeriods(b,task);
+  }
+}
+function trimPeriods(b: Board, task: Task) {
+  if (!task.drawPeriods) return;
+  const periods = b.periods ?? defaultPeriods;
+  task.drawPeriods = task.drawPeriods.filter(id => periods.some(p => p.id === id));
+  if (!task.drawPeriods.length) delete task.drawPeriods;
+}
+export function currentPeriod(b: Board, at = Date.now()) {
+  const now = new Date(at);
+  const time = [now.getHours(),now.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':');
+  const periods = b.periods ?? defaultPeriods;
+  // The last period continues past midnight until the first start of the day.
+  for (let i=periods.length-1; i>=0; i--) if (periods[i].start <= time) return periods[i];
+  return periods[periods.length-1];
+}
 export function boardCategories(b: Board) {
   const names = new Set(b.categories);
+  for (const name of Object.keys(b.categoryPriorities ?? {})) if (name) names.add(name);
   for (const task of [...b.daily.slots,...b.temporary.slots,...b.cells,...b.history]) {
     if (isTask(task) && task.category) names.add(task.category);
   }
@@ -160,6 +206,12 @@ export function evaluate(b: Board, justCompleted = false) {
   if (!r || r.success) return;
   if ((justCompleted && !b.cells.some(isTask)) || (lines(b).length > 0 && !hasX(b))) r.success = true;
 }
+export function setLocked(b: Board, index: number, locked: boolean) {
+  const task = b.cells[index];
+  check(isTask(task), 'Select an unfinished task.');
+  if (locked) task.locked = true;
+  else delete task.locked;
+}
 export function complete(b: Board, index: number, at = Date.now()) {
   const r = active(b);
   const task = b.cells[index];
@@ -167,26 +219,41 @@ export function complete(b: Board, index: number, at = Date.now()) {
   const points = Math.max(1, Math.floor(task.minutes / 30));
   task.placement ??= newId();
   b.history.push({ ...task, points, at, round: r.id, activityDay:roundDay(new Date(at),b.dayStart) });
-  b.cells[index] = { done: true, entry: shuffleCost(b) };
+  const mark: Done = { done: true, entry: shuffleCost(b) };
+  if (task.locked) mark.repeat = structuredClone(task);
+  b.cells[index] = mark;
   b.balance += points;
   recordEvent(b,'completed',{...taskData(task),square:index,size:b.size,lines:lineNames(b)},at);
   evaluate(b, true);
 }
-export function finish(b: Board, now = Date.now()) {
+export function finish(b: Board, now = Date.now(), restoreLocked = true) {
   const r = active(b);
   check(r, 'Start a round first.');
   recordEvent(b,'ended',{size:b.size,remaining:distanceToSuccess(b),completed:shuffleCost(b)},now);
   r.end = now;
-  b.cells = b.cells.map(c => isDone(c) ? null : c);
+  b.cells = b.cells.map((cell,square) => {
+    if (!isDone(cell)) return cell;
+    if (!restoreLocked || !cell.repeat) return null;
+    const task = cell.repeat;
+    task.placement = newId();
+    if (task.steps) task.steps = stepsWithOwnProgress(task.steps);
+    recordEvent(b,'placed',{...taskData(task),square,size:b.size},now);
+    return task;
+  });
 }
-export function candidates(b: Board): number[] {
-  const onlyX = hasX(b);
-  return b.cells.flatMap((c, i) => isTask(c) && (!onlyX || c.priority === 'X') ? [i] : []);
+export function candidates(b: Board, at = Date.now()): number[] {
+  const period = currentPeriod(b,at).id;
+  const pool: number[] = [], must: number[] = [];
+  b.cells.forEach((c,i) => {
+    if (!isTask(c) || (c.drawPeriods?.length && !c.drawPeriods.includes(period))) return;
+    (c.priority === 'X' ? must : pool).push(i);
+  });
+  return must.length ? must : pool;
 }
-export function draw(b: Board, random = Math.random): number {
+export function draw(b: Board, random = Math.random, at = Date.now()): number {
   check(active(b), 'Start a round first.');
-  const pool = candidates(b);
-  check(pool.length, 'There are no tasks left to draw.');
+  const pool = candidates(b,at);
+  check(pool.length, b.cells.some(isTask) ? 'No tasks match this time. You can still pick a square yourself.' : 'There are no tasks left to draw.');
   const tickets = pool.map(i => {
     const p = (b.cells[i] as Task).priority;
     return p === 'X' ? 1 : b.weights[p];
@@ -216,11 +283,11 @@ function distanceToSuccess(b: Board) {
 }
 export function recordDraw(b: Board,index: number,at = Date.now()) {
   const task = b.cells[index];
-  const pool = candidates(b);
+  const pool = candidates(b,at);
   check(active(b) && isTask(task) && pool.includes(index),'The draw changed. Please draw again.');
   task.placement ??= newId();
   recordEvent(b,'drawn',{...taskData(task),square:index,size:b.size,eligible:pool.length,
-    completed:shuffleCost(b),mustDo:hasX(b)?1:0},at);
+    completed:shuffleCost(b),mustDo:task.priority==='X'?1:0},at);
 }
 function cellKey(c: Cell) {
   if (isDone(c)) return 'done';
@@ -254,23 +321,79 @@ export function shuffle(b: Board, random = Math.random, at = Date.now()) {
     spending[day] = (spending[day] ?? 0) + cost;
   }
   evaluate(b);
-  recordEvent(b,'shuffled',{completed:cost,size:b.size,lines:lineNames(b)},at);
+  // Track where each completion moved so a later undo can correct the line history.
+  const positions = Array<string>(cost).fill('');
+  b.cells.forEach((c,i) => { if (isDone(c) && c.entry !== undefined && c.entry < cost) positions[c.entry] = String(i); });
+  recordEvent(b,'shuffled',{completed:cost,size:b.size,lines:lineNames(b),positions:positions.join(',')},at);
 }
 export type ResetScope = 'all' | 'today' | 'grid';
 
 // Completed marks move when shuffled. Earlier saves have anonymous marks, so
 // pair their remaining completion records with unassigned marks in board order.
-function reopenRoundTasks(b: Board, round: Round) {
+function roundEntries(b: Board, round: Round) {
   const entries = b.history.filter(e => e.round === round.id);
   const assigned = new Set(b.cells.flatMap(c => isDone(c) && c.entry !== undefined ? [c.entry] : []));
   const legacy = entries.filter((_,i) => !assigned.has(i));
-  b.cells = b.cells.map(c => {
-    if (!isDone(c)) return c;
+  return b.cells.map(c => {
+    if (!isDone(c)) return null;
     const entry = c.entry === undefined ? legacy.shift() : entries[c.entry];
     check(entry, 'A completed square has no matching task in this save.');
-    const { round: _round, at: _at, points: _points, activityDay: _day, ...task } = entry;
-    return task;
+    return entry;
   });
+}
+function restoredTask(b: Board, mark: Done, entry: Completion) {
+  if (mark.repeat) return mark.repeat;
+  const { round: _round, at: _at, points: _points, activityDay: _day, ...task } = entry;
+  trimPeriods(b,task);
+  return task;
+}
+function reopenRoundTasks(b: Board, round: Round) {
+  const entries = roundEntries(b,round);
+  b.cells = b.cells.map((c,i) => isDone(c) ? restoredTask(b,c,entries[i]!) : c);
+}
+export function completionAt(b: Board, index: number) {
+  const round = active(b);
+  return round && roundEntries(b,round)[index];
+}
+export function undoCompletion(b: Board, index: number) {
+  const round = active(b), mark = b.cells[index], entry = completionAt(b,index);
+  check(round && isDone(mark) && entry, 'Choose a completed square in the current round.');
+  const ordinal = b.history.filter(e=>e.round===round.id).indexOf(entry);
+  b.cells[index] = restoredTask(b,mark,entry);
+  b.history.splice(b.history.indexOf(entry),1);
+  for (const c of b.cells) {
+    if (isDone(c) && c.entry !== undefined && c.entry > ordinal) c.entry--;
+  }
+  let refund = 0, removed = false, square = '', keptLine = false;
+  b.events = b.events.filter(e => {
+    if (e.round !== round.id) return true;
+    const d = e.data;
+    if (e.kind === 'completed' && entry.placement && d.placement === entry.placement) {
+      removed = true;
+      square = String(d.square);
+      return false;
+    }
+    if (removed) {
+      if (e.kind === 'drawn' || e.kind === 'shuffled') d.completed = Math.max(0,Number(d.completed)-1);
+      if (e.kind === 'shuffled') {
+        refund++;
+        const positions = typeof d.positions === 'string' ? d.positions.split(',') : [];
+        square = positions.splice(ordinal,1)[0] ?? '';
+        if (d.positions !== undefined) d.positions = positions.join(',');
+      }
+      if (typeof d.lines === 'string' && d.lines) {
+        // Older shuffles have no position map. Fall back to the mark's current square.
+        d.lines = d.lines.split('|').filter(line=>!line.split(',').includes(square || String(index))).join('|');
+      }
+    }
+    if (d.lines) keptLine = true;
+    return true;
+  });
+  const spending = b.shuffleSpending;
+  if (spending && refund) spending[round.day] = Math.max(0,(spending[round.day] ?? 0)-refund);
+  b.balance = Math.max(0,b.balance - entry.points + refund);
+  round.success = round.success && keptLine && !hasX(b);
+  evaluate(b);
 }
 export function balanceAfterDayReset(b: Board, day: string) {
   const rounds = new Set(b.rounds.filter(r => r.day === day).map(r => r.id));
@@ -281,7 +404,7 @@ export function resetBoard(b: Board, scope: ResetScope, now = new Date()) {
   const open = active(b);
   if (scope === 'grid') {
     b.cells.forEach((t,i)=>{ if (isTask(t)) recordEvent(b,'removed',{...taskData(t),square:i},+now); });
-    if (open) finish(b,+now);
+    if (open) finish(b,+now,false);
     b.cells.fill(null);
     return;
   }
@@ -329,6 +452,42 @@ export function place(b: Board, kind: Library, from: number, to: number, at = Da
   recordEvent(b,'placed',{...taskData(placed),square:to,size:b.size},at);
   if (kind === 'temporary') b[kind].slots[from] = null;
 }
+
+// Step names and positions are shared. Each placement owns its completion marks.
+function stepsWithOwnProgress(definition: StepGrid, previous?: StepGrid): StepGrid {
+  return {size:definition.size, slots:definition.slots.map((step,index) => {
+    if (!step) return null;
+    const row = Math.floor(index / definition.size), col = index % definition.size;
+    const old = previous && row < previous.size && col < previous.size ? previous.slots[row * previous.size + col] : null;
+    const result: Step = {title:step.title, done:old?.done ?? false};
+    if (old?.done && old.doneDay) result.doneDay = old.doneDay;
+    if (step.steps) result.steps = stepsWithOwnProgress(step.steps,old?.steps);
+    return result;
+  })};
+}
+
+export function syncEverydayEdits(b: Board, before: Task, edited: Task) {
+  if (edited.library !== 'daily') return;
+  const noteChanged = before.note?.text !== edited.note?.text || before.note?.image !== edited.note?.image
+    || JSON.stringify(before.note?.formats) !== JSON.stringify(edited.note?.formats);
+  const stepsChanged = before.steps !== edited.steps && JSON.stringify(before.steps) !== JSON.stringify(edited.steps);
+  for (const peer of [...b.daily.slots,...b.cells.map(placedTask)]) {
+    if (!isTask(peer) || peer === edited || peer.library !== 'daily' || peer.source !== edited.source) continue;
+    for (const field of ['title','category','due'] as const) {
+      if (before[field] !== edited[field]) peer[field] = edited[field];
+    }
+    if (before.minutes !== edited.minutes) peer.minutes = edited.minutes;
+    if (JSON.stringify(before.drawPeriods) !== JSON.stringify(edited.drawPeriods)) {
+      if (edited.drawPeriods) peer.drawPeriods = [...edited.drawPeriods]; else delete peer.drawPeriods;
+    }
+    if (noteChanged) {
+      if (edited.note) peer.note = structuredClone(edited.note); else delete peer.note;
+    }
+    if (stepsChanged) {
+      if (edited.steps) peer.steps = stepsWithOwnProgress(edited.steps,peer.steps); else delete peer.steps;
+    }
+  }
+}
 export function randomFill(b: Board, daily: number, random = Math.random, at = Date.now()) {
   const empty = b.cells.flatMap((cell,i) => cell === null ? [i] : []);
   check(Number.isInteger(daily) && daily >= 0 && daily <= empty.length, 'Choose a count within the empty squares.');
@@ -363,6 +522,7 @@ export function copyTask(b: Board, from: Library | 'board', index: number, at = 
   const target = emptyLibrarySlot(b,task.library);
   const copy = structuredClone(task);
   delete copy.placement;
+  delete copy.locked;
   copy.source = newId();
   b[copy.library].slots[target] = copy;
   recordEvent(b,'created',{source:copy.source,library:copy.library,category:copy.category,priority:copy.priority},at);
@@ -384,7 +544,7 @@ export function removeFromBoard(b: Board, i: number, destination?: {library: Lib
   // Everyday placements normally already have a template in the library.
   if (task.library === 'temporary' || (destination && !slots.some(t => t?.source === task.source))) {
     const free = emptyLibrarySlot(b,task.library,destination?.slot);
-    const {placement: _placement,...returned} = task;
+    const {placement: _placement,locked: _locked,...returned} = task;
     slots[free] = returned;
   }
   deletePlacedTask(b,i);

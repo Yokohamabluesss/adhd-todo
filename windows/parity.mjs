@@ -23,9 +23,11 @@ function scenario(name,setup,actions) {
         case 'fill': g.randomFill(b,a.daily,random,at); break;
         case 'copy': g.copyTask(b,a.from,a.index,at); break;
         case 'convert': g.moveBetweenLibraries(b,a.from,a.index,a.slot); break;
-        case 'pick': result=g.draw(b,random); break;
+        case 'pick': result=g.draw(b,random,at); break;
         case 'recordDraw': g.recordDraw(b,a.index,at); break;
         case 'complete': g.complete(b,a.index,at); break;
+        case 'undoCompletion': g.undoCompletion(b,a.index); break;
+        case 'lock': g.setLocked(b,a.index,a.locked); break;
         case 'shuffle': g.shuffle(b,random,at); break;
         case 'finish': g.finish(b,at); break;
         case 'reset': a.day=g.roundDay(new Date(at),b.dayStart); g.resetBoard(b,a.scope,new Date(at)); break;
@@ -46,6 +48,19 @@ function scenario(name,setup,actions) {
 }
 const place=(from,to,library='daily')=>({kind:'place',from,to,library});
 const complete=index=>({kind:'complete',index});
+const undo=index=>({kind:'undoCompletion',index});
+scenario('Undo one completion before and after a shuffle',b=>{
+  b.daily.slots[1].note={text:'Keep this note'};
+},[place(0,0),place(1,1),place(2,2),{kind:'lock',index:1,locked:true},{kind:'start'},
+  complete(0),complete(1),complete(2),undo(1),undo(1),complete(1),{kind:'shuffle',random:0},
+  undo(8),undo(0),undo(1),{kind:'finish'},undo(0)]);
+scenario('Time filter before Must-do, including midnight carryover',b=>{
+  g.setPeriods(b,[{id:'day',name:'Day',start:'04:01'},{id:'night',name:'Night',start:'20:00'}]);
+  b.daily.slots[2].drawPeriods=['day'];
+  b.daily.slots[0].drawPeriods=['night'];
+},[place(0,0),place(2,1),{kind:'start'},{kind:'pick'},{kind:'recordDraw',index:0},
+  complete(0),{kind:'pick'},{kind:'recordDraw',index:1},{kind:'pick'},{kind:'pick'},{kind:'pick'},
+  {kind:'pick'},{kind:'recordDraw',index:1},complete(1)]);
 scenario('Bingo with a remaining Must-do',b=>{
   b.grouped=true;
   b.daily.slots[0].steps={size:2,slots:[{title:'open',done:true,doneDay:'2026-11-18'},null,null,null]};
@@ -91,4 +106,11 @@ scenario('Random fill with quotas, shortages and marked squares',b=>{
   b.temporary.slots[3]={...b.temporary.slots[0],source:'urgent',priority:'X'};
 },[place(0,0),{kind:'start'},complete(0),{kind:'fill',daily:9},{kind:'fill',daily:2},
    {kind:'fill',daily:0},{kind:'fill',daily:4},{kind:'fill',daily:0}]);
+scenario('Locked squares repeat across rounds',b=>{
+  b.daily.slots[0].steps={size:2,slots:[{title:'First',done:true,doneDay:'2026-11-18'},null,null,null]};
+},[place(0,0),place(0,1),place(0,2,'temporary'),{kind:'lock',index:0,locked:true},
+   {kind:'copy',from:'board',index:0},{kind:'start'},{kind:'lock',index:2,locked:true},
+   complete(0),complete(1),complete(2),complete(0),{kind:'finish'},
+   {kind:'lock',index:0,locked:false},{kind:'start'},complete(0),complete(2),
+   {kind:'shuffle',random:0.45},{kind:'finish'},{kind:'reset',scope:'grid'}]);
 console.log(JSON.stringify(cases));

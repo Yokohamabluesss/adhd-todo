@@ -4,7 +4,7 @@ import { MAX_SIZE, resize } from './rules.ts';
 import type { StepGrid, Task } from './rules.ts';
 
 export function editSteps(dialog: HTMLDialogElement, task: Task, template: boolean,
-  getProgressDay: () => string, save: (steps?: StepGrid) => Promise<boolean>) {
+  getProgressDay: () => string, save: (steps: StepGrid | undefined, editedLayout: boolean) => Promise<boolean>) {
   let grid: StepGrid = structuredClone(task.steps ?? { size: 2, slots: Array(4).fill(null) });
   let editing = template || !grid.slots.some(Boolean);
   let selected: number | null = null;
@@ -93,7 +93,7 @@ export function editSteps(dialog: HTMLDialogElement, task: Task, template: boole
       if (saving) return;
       saving = true;
       try {
-        const ok = await save(grid.slots.some(Boolean) ? structuredClone(grid) : undefined);
+        const ok = await save(grid.slots.some(Boolean) ? structuredClone(grid) : undefined,editing);
         if (!ok || !dialog.open) return;
         if (close) dialog.close();
         else { selected = null; confirming = false; }

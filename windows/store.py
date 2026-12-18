@@ -99,7 +99,7 @@ class Store:
                 # Only the open round can change in place during ordinary play.
                 open_round = rules.active(board)
                 rules.apply(board, action)
-                if action["kind"] == "reset":
+                if action["kind"] in ("reset", "undoCompletion"):
                     offsets = (0, 0, 0)
                     for table in ("rounds", "completions", "board_events"):
                         db.execute(f"DELETE FROM {table} WHERE board=?", (board["id"],))

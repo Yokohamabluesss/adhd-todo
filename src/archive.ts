@@ -1,5 +1,5 @@
 import type { SqlJsStatic, Database } from 'sql.js';
-import { boardCategories, check, NOTE_IMAGE_LIMIT, DEFAULT_DAY_START, defaultWeights, isTask, MAX_SIZE, roundDay, validDayStart, validWeights } from './rules.ts';
+import { boardCategories, check, NOTE_IMAGE_LIMIT, DEFAULT_DAY_START, defaultPeriods, defaultWeights, isTask, placedTask, MAX_SIZE, roundDay, validDayStart, validPeriods, validWeights } from './rules.ts';
 import type { Workspace, Board, Task, Library, Round, Completion, StepGrid } from './rules.ts';
 import { metricViews } from './metrics.ts';
 import { activityViews } from './activity-metrics.ts';
@@ -56,10 +56,14 @@ function checkNotes(b:Board) {
   check(images===undefined || (images!==null && typeof images==='object' && !Array.isArray(images) &&
     Object.values(images).every(data=>typeof data==='string' && data.length<=NOTE_IMAGE_LIMIT &&
       /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(data))), 'Invalid note images.');
-  for(const item of [...b.cells,...b.daily.slots,...b.temporary.slots,...b.history]) {
+  for(const item of [...b.cells.map(placedTask),...b.daily.slots,...b.temporary.slots,...b.history]) {
     if(!isTask(item) || item.note===undefined) continue;
     const n=item.note;
     check(n && typeof n==='object' && typeof n.text==='string' &&
+      (n.formats === undefined || (Array.isArray(n.formats) && n.formats.every((f,i,all) =>
+        f && uint(f.start) && uint(f.end) && f.start < f.end && f.end <= n.text.length &&
+        (!i || f.start >= all[i-1].end) && (f.bold === undefined || typeof f.bold === 'boolean') &&
+        (f.color === undefined || (string(f.color) && /^#[0-9a-f]{6}$/i.test(f.color)))))) &&
       (n.image===undefined || (typeof n.image==='string' && images && Object.hasOwn(images,n.image))), 'Invalid task note.');
   }
 }
@@ -67,6 +71,8 @@ function validTask(t: Task) {
   return t && filled(t.source) && filled(t.title) && ['daily', 'temporary'].includes(t.library)
     && ['X', 'Standard', 'Low'].includes(t.priority) && uint(t.minutes) && string(t.category)
     && string(t.due) && (!t.due || /^\d{4}-\d{2}-\d{2}$/.test(t.due))
+    && (t.locked === undefined || typeof t.locked === 'boolean')
+    && (t.drawPeriods === undefined || (Array.isArray(t.drawPeriods) && t.drawPeriods.every(filled)))
     && (t.steps === undefined || validSteps(t.steps));
 }
 function rows(db: Database, query: string) { return db.exec(query)[0]?.values ?? []; }
@@ -87,19 +93,31 @@ export function readSave(SQL: SqlJsStatic, bytes: Uint8Array) {
     for (const [id, name, balance, json] of rows(db, 'SELECT id,name,balance,layout FROM boards ORDER BY rowid')) {
       const b: Board = { dayStart: DEFAULT_DAY_START, weights: {...defaultWeights}, ...JSON.parse(String(json)), id, name, balance, rounds: [], history: [], events:[] };
       check(b.sample === undefined || typeof b.sample === 'boolean','Invalid sample board marker.');
+      check([b.mainGoal,b.nearTermPriorities].every(value => value === undefined || string(value)), 'Invalid board reminders.');
+      check(b.categoryPriorities === undefined || (b.categoryPriorities !== null && typeof b.categoryPriorities === 'object'
+        && !Array.isArray(b.categoryPriorities) && Object.values(b.categoryPriorities).every(string)), 'Invalid board reminders.');
       check(b.categories === undefined || (Array.isArray(b.categories) && b.categories.every(filled)),'Invalid categories.');
       check(validDayStart(b.dayStart), 'Invalid day start time.');
       check(validWeights(b.weights), 'Invalid priority weights.');
+      if (b.periods !== undefined) {
+        check(validPeriods(b.periods), 'Invalid draw periods.');
+        b.periods.sort((a,b) => a.start.localeCompare(b.start));
+      }
       check(b.shuffleSpending === undefined || (b.shuffleSpending && typeof b.shuffleSpending === 'object'
         && !Array.isArray(b.shuffleSpending) && Object.entries(b.shuffleSpending).every(([d,n]) => dayKey(d) && uint(n))), 'Invalid shuffle spending.');
       check(filled(id) && filled(name) && uint(b.balance) && validSize(b.size) && typeof b.grouped === 'boolean', 'Invalid board.');
       check(Array.isArray(b.rows) && b.rows.length === b.size && b.rows.every(string), 'Invalid row labels.');
       check(Array.isArray(b.cells) && b.cells.length === b.size ** 2 && b.cells.every(c => c === null ||
-        (isTask(c) ? validTask(c) && !('done' in c) : c.done === true && (c.entry === undefined || uint(c.entry)))), 'Invalid board squares.');
+        (isTask(c) ? validTask(c) && !('done' in c) : c.done === true && (c.entry === undefined || uint(c.entry)) &&
+          (c.repeat === undefined || (validTask(c.repeat) && c.repeat.locked === true && !('done' in c.repeat))))), 'Invalid board squares.');
       for (const k of ['daily', 'temporary'] as Library[]) {
         const shelf = b[k];
         check(shelf && validSize(shelf.size) && Array.isArray(shelf.slots) && shelf.slots.length === shelf.size ** 2 &&
           shelf.slots.every(t => t === null || (validTask(t) && t.library === k)), 'Invalid task library.');
+      }
+      const ids = new Set((b.periods ?? defaultPeriods).map(p=>p.id));
+      for (const t of [...b.daily.slots,...b.temporary.slots,...b.cells.map(placedTask)]) {
+        check(!t?.drawPeriods || t.drawPeriods.every(id => ids.has(id)), 'Invalid draw periods.');
       }
       check(!boards.has(b.id), 'Duplicate board.');
       boards.set(b.id, b);

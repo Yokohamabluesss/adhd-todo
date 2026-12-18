@@ -49,6 +49,12 @@ The day-outcome filter applies to the day recorded at creation or placement. **F
 
 Each trip from a library to the board gets a **placement ID**. Place “Read one page” twice and each copy can be followed separately. Carry the second copy into tomorrow or shuffle it to a different square and it keeps its ID. This lets a later query match a draw to the exact copy completed and count a carried task only once.
 
+A locked task keeps its ID while unfinished. If you complete it, its return at the end of the round counts as a new placement with a new ID. This keeps the previous completion separate from the next attempt.
+
+Undoing a completion during a round restores the same placement ID. Its completion no longer counts toward totals, first-draw adoption or Bingo lines. Draws and shuffles remain recorded, with their completed-square counts adjusted. Completing the restored task counts once.
+
+The candidate count reflects local time at the draw. If any Must-do squares match the current period, only those count. Otherwise all matching Standard and Low squares count. A task with no periods selected matches all day. An attempt with no eligible squares adds no draw to Stats.
+
 A downloaded SQLite file (full backup or single board) includes `day_metrics`, `round_metrics`, `completion_metrics`, `draw_sequence`, `first_draw_metrics` and `placement_metrics`. The `board_events` table records task creation, placement, removal, revealed draws, confirmed completions, applied shuffles and round endings. Event details include the selected position and eligible count on a draw, the completed lines after a completion or shuffle, and the remaining distance at round end. Animation flashes are excluded. Records stay on the device unless you export the save. Resetting progress affects the available history. Older files retain their observed rounds and completions. Measures that require placement or draw events can start only where those events were recorded.
 
 On Windows the live database also exposes these views. In a PowerShell window with the SQLite CLI installed, open it with `sqlite3 -readonly "$env:LOCALAPPDATA\ADHD Todo\boards.sqlite"`. You can also open an exported file. Run the following queries in either database. Each result identifies its board so a sample and a personal board can be inspected separately.
@@ -138,6 +144,12 @@ The playable sample uses a fixed random seed. A separate Python study measured t
 ## 存档记录了什么
 
 每次从库往棋盘摆一份任务，这一份就有一个**上板 ID**。「读一页书」摆两份，两份各有自己的 ID。第二份留到明天，或者打乱后换了位置，仍沿用原 ID。这样既可以判断你后来完成的是不是刚抽到的那一份，也可以避免把留了三轮的一份任务算成三次上板。
+
+锁定任务没做完时，跨轮仍沿用原 ID。做完后，它在本轮结束时重新上板，算一次新的上板并获得新 ID，方便把这次完成和下次尝试分开统计。
+
+本轮撤销完成后，任务沿用原上板 ID。该次完成不再计入完成量、首抽采纳或连线统计。已经发生的抽选和打乱仍保留，操作时的完成格数会相应修正。恢复后再做完只计一次。
+
+候选格数按抽选时的系统本地时间计算。当前时段有可抽的必做格时，只统计这些必做格。否则统计当前可抽的标准格和低优先级格。没勾选时段的任务全天参与筛选。没有候选格时，点击抽选不增加统计次数。
 
 下载的 SQLite 文件（全量备份或单棋盘）包含 `day_metrics`、`round_metrics`、`completion_metrics`、`draw_sequence`、`first_draw_metrics` 和 `placement_metrics` 统计视图。`board_events` 表记录新建任务、上板、移除、揭晓抽选、确认完成、实际打乱和手动收工。抽选记录含位置和候选数，完成与打乱记录含当时已形成的连线，收工记录含距离成功还差几项。动画闪过的候选格不计作抽选。记录保存在本机，可以随存档导出。重置进度会影响可统计的历史。旧档已有的轮次和完成情况仍可统计，需要上板或抽选事件的指标从有真实记录时起算。
 
